@@ -66,7 +66,7 @@ return [
     'environment' => env('LOGTIDE_ENVIRONMENT', env('APP_ENV', 'production')),
     'release' => env('LOGTIDE_RELEASE'),
     'batch_size' => (int) env('LOGTIDE_BATCH_SIZE', 100),
-    'flush_interval' => (int) env('LOGTIDE_FLUSH_INTERVAL', 5000),
+    'flush_interval' => (int) env('LOGTIDE_FLUSH_INTERVAL', 5000), // ms; checked when data is added and between queue jobs, no background timer
     'max_buffer_size' => (int) env('LOGTIDE_MAX_BUFFER_SIZE', 10000),
     'max_retries' => (int) env('LOGTIDE_MAX_RETRIES', 3),
     'traces_sample_rate' => (float) env('LOGTIDE_TRACES_SAMPLE_RATE', 1.0),

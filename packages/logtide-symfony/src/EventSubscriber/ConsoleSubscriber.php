@@ -8,6 +8,7 @@ use LogTide\Breadcrumb\Breadcrumb;
 use LogTide\Enum\BreadcrumbType;
 use LogTide\Enum\LogLevel;
 use LogTide\Enum\SpanStatus;
+use LogTide\State\Hub;
 use LogTide\State\HubInterface;
 use LogTide\Tracing\PropagationContext;
 use LogTide\Tracing\Span;
@@ -32,6 +33,8 @@ class ConsoleSubscriber implements EventSubscriberInterface
             ConsoleEvents::COMMAND => ['onConsoleCommand', 128],
             ConsoleEvents::TERMINATE => ['onConsoleTerminate', -128],
             ConsoleEvents::ERROR => ['onConsoleError', 0],
+            // by name: symfony/messenger is optional. Fired on every iteration of `messenger:consume`, idle ones too.
+            'Symfony\Component\Messenger\Event\WorkerRunningEvent' => ['onWorkerRunning', 0],
         ];
     }
 
@@ -78,6 +81,14 @@ class ConsoleSubscriber implements EventSubscriberInterface
         }
 
         $this->hub->popScope();
+    }
+
+    /** Sends what is due by `flush_interval` between messages of a Messenger worker. */
+    public function onWorkerRunning(object $event): void
+    {
+        if ($this->hub instanceof Hub) {
+            $this->hub->flushIfDue();
+        }
     }
 
     public function onConsoleError(ConsoleErrorEvent $event): void

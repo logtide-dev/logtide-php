@@ -69,7 +69,7 @@ logtide:
     environment: ~               # Environment (production, staging, ...)
     release: ~                   # Release / version identifier
     batch_size: 100              # Logs to batch before sending
-    flush_interval: 5000         # Auto-flush interval in ms
+    flush_interval: 5000         # ms; checked when data is added and between Messenger messages, no background timer
     max_buffer_size: 10000       # Max logs in buffer
     max_retries: 3               # Max retry attempts
     traces_sample_rate: 1.0      # Sample rate for traces (0.0 to 1.0)

@@ -102,4 +102,44 @@ final class ConsoleSubscriberTracingTest extends TestCase
         $this->assertSame('exception', $span->getEvents()[0]['name']);
         $this->assertSame('exploded', $span->getEvents()[0]['attributes']['exception.message']);
     }
+
+    public function testMessengerWorkerLoopFlushesWhatIsDue(): void
+    {
+        $events = ConsoleSubscriber::getSubscribedEvents();
+        $this->assertArrayHasKey('Symfony\\Component\\Messenger\\Event\\WorkerRunningEvent', $events);
+
+        $transport = new class implements TransportInterface {
+            public int $flushes = 0;
+
+            public function sendLogs(array $events): void
+            {
+                $this->flushes++;
+            }
+
+            public function sendSpans(array $spans): void
+            {
+            }
+
+            public function flush(): void
+            {
+            }
+
+            public function close(): void
+            {
+            }
+        };
+        // a batch transport over the spy, so the interval logic is the real one
+        $options = Options::fromArray(['default_integrations' => false, 'flush_interval' => 20, 'batch_size' => 100]);
+        $batch = new \LogTide\Transport\BatchTransport($transport, $transport, $options);
+        $hub = new Hub(new Client($options, $batch));
+        $hub->captureLog(\LogTide\Enum\LogLevel::INFO, 'job done');
+
+        $subscriber = new ConsoleSubscriber($hub);
+        $subscriber->onWorkerRunning(new \stdClass());
+        $this->assertSame(0, $transport->flushes);
+
+        usleep(40_000);
+        $subscriber->onWorkerRunning(new \stdClass());
+        $this->assertSame(1, $transport->flushes);
+    }
 }

@@ -10,6 +10,7 @@ use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\Events\Looping;
+use Illuminate\Queue\Events\WorkerStopping;
 use Illuminate\Queue\Queue;
 use Illuminate\Support\Facades\Event;
 use LogTide\Breadcrumb\Breadcrumb;
@@ -17,6 +18,7 @@ use LogTide\Enum\BreadcrumbType;
 use LogTide\Enum\LogLevel;
 use LogTide\Enum\SpanKind;
 use LogTide\Enum\SpanStatus;
+use LogTide\State\Hub;
 use LogTide\State\HubInterface;
 use LogTide\Tracing\PropagationContext;
 use LogTide\Tracing\Span;
@@ -92,6 +94,13 @@ class QueueIntegration
         // the worker is about to look for the next job: a retried failure is over
         Event::listen(Looping::class, function (): void {
             $this->closeFailedScope();
+            // the last job before an idle period goes out once flush_interval has passed
+            $this->flushDue();
+        });
+
+        Event::listen(WorkerStopping::class, function (): void {
+            $this->closeFailedScope();
+            $this->flushDue();
         });
 
         Event::listen(JobFailed::class, function (JobFailed $event): void {
@@ -181,6 +190,13 @@ class QueueIntegration
             if (!$keepScope) {
                 $this->hub->popScope();
             }
+        }
+    }
+
+    private function flushDue(): void
+    {
+        if ($this->hub instanceof Hub) {
+            $this->hub->flushIfDue();
         }
     }
 
