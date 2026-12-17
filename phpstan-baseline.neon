@@ -536,11 +536,6 @@ parameters:
 			path: packages/logtide/src/State/Scope.php
 
 		-
-			message: "#^Method LogTide\\\\Tracing\\\\Span\\:\\:addEvent\\(\\) has parameter \\$attributes with no value type specified in iterable type array\\.$#"
-			count: 1
-			path: packages/logtide/src/Tracing/Span.php
-
-		-
 			message: "#^Method LogTide\\\\Tracing\\\\Span\\:\\:getAttributes\\(\\) return type has no value type specified in iterable type array\\.$#"
 			count: 1
 			path: packages/logtide/src/Tracing/Span.php
@@ -587,21 +582,6 @@ parameters:
 
 		-
 			message: "#^Method LogTide\\\\Transport\\\\OtlpHttpTransport\\:\\:spanToOtlp\\(\\) return type has no value type specified in iterable type array\\.$#"
-			count: 1
-			path: packages/logtide/src/Transport/OtlpHttpTransport.php
-
-		-
-			message: "#^Method LogTide\\\\Transport\\\\OtlpHttpTransport\\:\\:toOtlpAttributes\\(\\) has parameter \\$attributes with no value type specified in iterable type array\\.$#"
-			count: 1
-			path: packages/logtide/src/Transport/OtlpHttpTransport.php
-
-		-
-			message: "#^Method LogTide\\\\Transport\\\\OtlpHttpTransport\\:\\:toOtlpAttributes\\(\\) return type has no value type specified in iterable type array\\.$#"
-			count: 1
-			path: packages/logtide/src/Transport/OtlpHttpTransport.php
-
-		-
-			message: "#^Method LogTide\\\\Transport\\\\OtlpHttpTransport\\:\\:toOtlpValue\\(\\) return type has no value type specified in iterable type array\\.$#"
 			count: 1
 			path: packages/logtide/src/Transport/OtlpHttpTransport.php
 
