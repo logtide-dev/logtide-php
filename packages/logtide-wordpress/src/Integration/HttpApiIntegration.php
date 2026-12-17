@@ -124,9 +124,9 @@ class HttpApiIntegration implements IntegrationInterface
     }
 
     /**
-     * @param array<string, mixed> $response
+     * @param array<string, mixed>|\WP_Error $response
      * @param array<string, mixed> $parsedArgs
-     * @return array<string, mixed>
+     * @return array<string, mixed>|\WP_Error
      */
     public function onResponse(mixed $response, array $parsedArgs, string $url): mixed
     {

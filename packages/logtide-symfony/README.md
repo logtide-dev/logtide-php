@@ -84,17 +84,23 @@ logtide:
 ### RequestSubscriber
 
 Automatically traces HTTP requests:
-- Starts a span on `kernel.request`
-- Finishes the span on `kernel.response`
+- Starts a SERVER span on `kernel.request`, parented to an incoming `traceparent` and following its sampled flag
+- Names it `{METHOD} {path template}` (for example `GET /api/v1/users/{id}`) once the router has matched, and sets `http.route`
+  to the template, not the route name. A request without a matched route is just `GET`. The template is read from the
+  compiled route table, so the router service is needed (it is by default).
+- Finishes the span on `kernel.response`; 5xx responses are errors and record the exception
 - Captures errors on `kernel.exception`
-- Propagates `traceparent` headers
+- Finishes anything still open on `kernel.terminate`
 
 ### ConsoleSubscriber
 
 Traces CLI commands:
-- Starts a span on `console.command`
-- Finishes the span on `console.terminate`
-- Captures errors on `console.error`
+- Starts a span named `console.command {name}` on `console.command`, in its own trace (a long running worker does not chain commands)
+- Finishes the span on `console.terminate`; a non-zero exit is an error
+- Captures errors on `console.error` and records the exception on the span
+
+The Doctrine integration only offers `addQueryBreadcrumb()` and `captureSlowQuery()` for you to call; it is not hooked into
+DBAL, so queries are not turned into spans automatically.
 
 ---
 

@@ -22,28 +22,31 @@ class LogtideMiddleware extends Psr15Middleware
     /**
      * @param string[] $skipPaths
      */
+    private readonly ?RouteResolverInterface $resolver;
+
     public function __construct(
         array $skipPaths = ['/health', '/healthz'],
-        private readonly ?RouteResolverInterface $routeResolver = null,
+        ?RouteResolverInterface $routeResolver = null,
     ) {
         parent::__construct($skipPaths);
+        $this->resolver = $routeResolver;
     }
 
     protected function resolveRoute(ServerRequestInterface $request): ?string
     {
         try {
             $route = $request->getAttribute('route');
-            if (!$route instanceof RouteInterface && $this->routeResolver !== null) {
+            if (!$route instanceof RouteInterface && $this->resolver !== null) {
                 $results = $request->getAttribute('routingResults');
                 if (!$results instanceof RoutingResults) {
-                    $results = $this->routeResolver->computeRoutingResults(
+                    $results = $this->resolver->computeRoutingResults(
                         $request->getUri()->getPath(),
                         $request->getMethod(),
                     );
                 }
                 $identifier = $results->getRouteIdentifier();
                 if ($results->getRouteStatus() === RoutingResults::FOUND && $identifier !== null) {
-                    $route = $this->routeResolver->resolveRoute($identifier);
+                    $route = $this->resolver->resolveRoute($identifier);
                 }
             }
 

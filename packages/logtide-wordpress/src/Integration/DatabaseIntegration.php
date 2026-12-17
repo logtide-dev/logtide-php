@@ -59,7 +59,7 @@ class DatabaseIntegration implements IntegrationInterface
                 $start = isset($query[3]) && is_numeric($query[3]) ? (float) $query[3] : $cursor;
                 $cursor = $start + (float) $elapsed;
                 // WordPress builds queries with the values in them: they are masked before they leave
-                DatabaseSpan::record($hub, 'mysql', (string) $sql, $start, $cursor, $wpdb->dbname ?? null, true);
+                DatabaseSpan::record($hub, 'mysql', (string) $sql, $start, $cursor, $wpdb->dbname, true);
             }
 
             if ($durationMs < $this->slowQueryThresholdMs) {

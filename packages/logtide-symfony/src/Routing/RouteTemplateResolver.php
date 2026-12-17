@@ -90,7 +90,7 @@ class RouteTemplateResolver
         }
         $this->compiledLoaded = true;
 
-        if (!method_exists($this->router, 'getGenerator')) {
+        if ($this->router === null || !method_exists($this->router, 'getGenerator')) {
             return [];
         }
 

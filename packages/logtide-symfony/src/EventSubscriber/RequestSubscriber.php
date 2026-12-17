@@ -149,7 +149,7 @@ class RequestSubscriber implements EventSubscriberInterface
         $span = $request->attributes->get(self::SPAN);
         if ($span instanceof Span && !$span->isFinished()) {
             HttpServerSpan::setRoute($span, $request->getMethod(), $this->routeTemplate($request));
-            HttpServerSpan::finish($this->hub, $span, $event->getResponse()?->getStatusCode() ?? 500);
+            HttpServerSpan::finish($this->hub, $span, $event->getResponse()->getStatusCode());
         }
 
         $this->closeScope($request);

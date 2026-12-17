@@ -5,6 +5,38 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-17
+
+Tracing release. Spans now line up with what the LogTide 1.9 trace explorer expects. The `logtide/logtide-*` packages require `logtide/logtide` `^0.9`.
+
+### Added
+
+- OpenTelemetry preset: `\LogTide\configureOpenTelemetry(array $config)` (also `LogTide\OpenTelemetry\Preset::configureTracing()`) sets up the official OpenTelemetry SDK to export traces to LogTide. Config: `dsn` or `api_url` + `api_key`, `service`, `environment`, `release`, `traces_sample_rate`, `set_global`. It registers the global provider and the W3C propagator and exports OTLP/HTTP to `/v1/otlp/traces` with `X-API-Key`. The sampler is parent based and applies the trace id rule to roots. `open-telemetry/api`, `open-telemetry/sdk` and `open-telemetry/exporter-otlp` are in `suggest`, not required.
+- With the preset on, the HTTP middleware and integrations no longer open a second server span: they use the active OpenTelemetry span (or start one through OpenTelemetry when none is active). Logs carry the ids of the active OpenTelemetry span, also without the preset.
+- `Span::recordException()`, `Span::addLink()`, `Span::updateName()`, links and attributes as `startSpan()` options, an `$endTime` argument on `Span::finish()`, `Span::isSampled()`, `Span::getTraceState()`.
+- `tracestate` support: an inbound `tracestate` is put on the spans as it is and sent along with outgoing `traceparent` headers. New helpers `\LogTide\getTracestate()` and `\LogTide\getTraceHeaders()`; `continueTrace()` takes an optional tracestate.
+- Database queries become CLIENT spans (`db.system`, `db.query.text`, never bindings) when there is an active sampled span: Laravel (`tracing.db_queries`, default on) and WordPress (`db_spans`, default on, needs `SAVEQUERIES`, literals are masked). `LogTide\Tracing\DatabaseSpan` does it for known durations. The Symfony Doctrine integration is not wired into DBAL, so it has no spans.
+- Laravel queue jobs are CONSUMER spans with `messaging.system`, `messaging.destination.name` and `messaging.message.id`, each in its own trace. The trace context of the dispatching span travels in the job payload (`logtide` key, `tracing.queue_context`, default on) so a job continues the trace of the request that queued it.
+- WordPress: every web request is a SERVER span (`trace_requests`, default on), and outgoing HTTP API requests send `traceparent` and `tracestate`.
+
+### Changed
+
+- Server span names are `{METHOD} {route template}` (`GET /users/{id}`, mount prefixes included) and `http.route` holds the template. When no route is known the name is just `{METHOD}`; the path stays in `http.target`. This replaces `HTTP GET /raw/path` (Laravel, PSR-15), `http.server` (Symfony) and the route name in `http.route` (Symfony). Slim needs `new LogtideMiddleware(routeResolver: $app->getRouteResolver())` when it runs before the routing middleware, and Slim no longer reports the raw path as the route. `Psr15Middleware` takes an optional route resolver callable.
+- Sampling is decided once per trace. `traces_sample_rate` applies to roots only, by trace id (`T = ceil((1 - rate) * 2^56)`, kept when the last 14 hex digits of the trace id are at or above `T`); sampled roots carry `ot=th:<T>` in `tracestate` when the rate is between 0 and 1. Children and requests with a `traceparent` follow the parent: flag `00` means the spans are not exported (logs still are). Before, every span was sampled on its own when it finished, so traces lost random spans.
+- A valid inbound `traceparent` is now the parent of the server span (it was ignored by `Hub::startSpan`). All-zero ids, non hex ids and extra fields are rejected.
+- Finishing a span makes the previous one active again. Before, the finished span stayed on the scope and the next span became its child, so every job of a queue worker ended up in one trace. Each queue job, console command and request now starts its own trace unless it carries a context.
+- The response `traceparent` (Laravel, PSR-15, Slim) uses the server span's id and its real sampled flag, `getTraceparent()` uses the real sampled flag too.
+- Spans left open when the process ends are finished and exported at shutdown (client aborts, fatal errors). Symfony ends the request span on `kernel.terminate` if no response event came.
+- Exceptions escaping a traced unit add an `exception` span event (`exception.type`, `exception.message`, `exception.stacktrace`) and set status error. HTTP 5xx is an error. Other statuses are reported as before.
+- Laravel queue spans also end when an attempt throws (`JobExceptionOccurred`), which used to leave the span open for jobs that were retried.
+- WordPress outbound spans are keyed by a per request id instead of `method|url`, so equal parallel requests no longer collide, and failed or non blocking requests end their span.
+- Symfony registers `RequestSubscriber` with an optional `RouteTemplateResolver` argument; the console span is named `console.command {name}`.
+
+### Fixed
+
+- `Span::addEvent()` attributes were sent as a JSON object, which made LogTide refuse the whole batch. Event and link attributes are lists of `{key, value}` like span attributes, and arrays become `arrayValue`. Non finite floats and invalid UTF-8 no longer break encoding.
+- The OTLP instrumentation scope reports the SDK name and its real version instead of a hardcoded `1.0.0`.
+- Span timestamps use `hrtime()` for the duration, so they have nanosecond resolution and cannot go backwards.
 ## [0.8.2] - 2026-08-21
 
 ### Fixed

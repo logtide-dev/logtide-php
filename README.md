@@ -70,7 +70,8 @@ logtide/logtide                ← Core: Client, Hub, Scope, Transports, Integra
 ```
 
 All framework packages share `logtide/logtide` core for:
-- **Distributed tracing** (W3C Trace Context / `traceparent`)
+- **Distributed tracing** (W3C Trace Context / `traceparent` and `tracestate`), sampled once per trace
+- **OpenTelemetry preset** (`\LogTide\configureOpenTelemetry()`) for applications that use the OpenTelemetry SDK
 - **Error serialization** with structured stack traces
 - **Breadcrumbs** for HTTP, database, and custom events
 - **Batched transport** with retry logic and circuit breaker
