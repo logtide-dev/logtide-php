@@ -176,6 +176,11 @@ parameters:
 			path: packages/logtide-laravel/src/Integration/QueueIntegration.php
 
 		-
+			message: "#^Class Illuminate\\\\Queue\\\\Events\\\\WorkerStopping not found\\.$#"
+			count: 1
+			path: packages/logtide-laravel/src/Integration/QueueIntegration.php
+
+		-
 			message: "#^Expression on left side of \\?\\? is not nullable\\.$#"
 			count: 1
 			path: packages/logtide-laravel/src/Integration/QueueIntegration.php
