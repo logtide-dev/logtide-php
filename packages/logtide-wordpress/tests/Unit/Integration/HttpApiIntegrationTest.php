@@ -148,6 +148,28 @@ final class HttpApiIntegrationTest extends TestCase
         $this->assertSame('cURL error 6', $span->getStatusMessage());
     }
 
+    public function testTransportFailureEndsTheSpanThroughApiDebug(): void
+    {
+        $args = apply_filters('http_request_args', ['method' => 'GET', 'headers' => []], 'https://down.example.com/');
+        // WP_Http::request() returns a transport error right after this action, never reaching http_response
+        do_action('http_api_debug', new \WP_Error('http_request_failed', 'cURL error 28'), 'response', 'WpOrg\Requests\Requests', $args, 'https://down.example.com/');
+
+        $span = $this->transport->spans[0];
+        $this->assertSame(SpanStatus::ERROR, $span->getStatus());
+        $this->assertSame('cURL error 28', $span->getStatusMessage());
+        $this->assertNull($this->hub->getScope()->getSpan());
+    }
+
+    public function testNonBlockingRequestEndsWithoutAStatusCode(): void
+    {
+        $args = apply_filters('http_request_args', ['method' => 'POST', 'headers' => [], 'blocking' => false], 'https://hooks.example.com/');
+        do_action('http_api_debug', ['response' => ['code' => false]], 'response', 'WpOrg\Requests\Requests', $args, 'https://hooks.example.com/');
+
+        $this->assertCount(1, $this->transport->spans);
+        $this->assertArrayNotHasKey('http.status_code', $this->transport->spans[0]->getAttributes());
+        $this->assertSame(SpanStatus::OK, $this->transport->spans[0]->getStatus());
+    }
+
     public function testShortCircuitedRequestEndsItsSpan(): void
     {
         $args = apply_filters('http_request_args', ['method' => 'GET', 'headers' => []], 'https://cached.example.com/');

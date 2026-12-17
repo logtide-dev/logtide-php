@@ -37,6 +37,8 @@ class HttpApiIntegration implements IntegrationInterface
         add_filter('http_request_args', [$this, 'onRequestArgs'], 9999, 2);
         add_filter('pre_http_request', [$this, 'onPreRequest'], 9999, 3);
         add_filter('http_response', [$this, 'onResponse'], 10, 3);
+        // fires for every answer, failures included, which http_response does not
+        add_action('http_api_debug', [$this, 'onApiDebug'], 10, 5);
         add_action('http_request_failed', [$this, 'onRequestFailed'], 10, 2);
     }
 
@@ -183,7 +185,34 @@ class HttpApiIntegration implements IntegrationInterface
 
     /**
      * WordPress returns a failed request without going through http_response, so this is where
-     * connection errors end their span.
+     * connection errors end their span, and where non blocking requests end theirs.
+     *
+     * @param array<string, mixed>|\WP_Error $response
+     * @param array<string, mixed> $parsedArgs
+     */
+    public function onApiDebug(mixed $response, string $context, string $class, array $parsedArgs, string $url): void
+    {
+        if ($context !== 'response') {
+            return;
+        }
+
+        $pending = $this->takePending($parsedArgs, strtoupper((string) ($parsedArgs['method'] ?? 'GET')), $url);
+        if ($pending === null) {
+            return;
+        }
+
+        if ($response instanceof \WP_Error) {
+            $this->finish($pending, $response, null);
+
+            return;
+        }
+
+        $code = is_array($response) ? ($response['response']['code'] ?? false) : false;
+        $this->finish($pending, null, is_int($code) ? $code : null);
+    }
+
+    /**
+     * Kept for transports that report a failure only through the action of this name.
      */
     public function onRequestFailed(\WP_Error $error, string $url): void
     {
@@ -226,7 +255,9 @@ class HttpApiIntegration implements IntegrationInterface
             if ($error !== null) {
                 $span->setStatus(SpanStatus::ERROR, $error->get_error_message());
             } else {
-                $span->setAttribute('http.status_code', $statusCode ?? 0);
+                if ($statusCode !== null) {
+                    $span->setAttribute('http.status_code', $statusCode);
+                }
                 $span->setStatus(($statusCode ?? 0) >= 400 ? SpanStatus::ERROR : SpanStatus::OK);
             }
             LogtideSdk::getCurrentHub()->finishSpan($span);
