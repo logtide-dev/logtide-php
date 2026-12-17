@@ -8,6 +8,7 @@ use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Support\ServiceProvider;
 use LogTide\Laravel\Integration\CacheBreadcrumbIntegration;
 use LogTide\Laravel\Integration\QueryBreadcrumbIntegration;
+use LogTide\Laravel\Integration\QuerySpanIntegration;
 use LogTide\Laravel\Integration\QueueIntegration;
 use LogTide\LogtideSdk;
 use LogTide\State\HubInterface;
@@ -17,6 +18,13 @@ class LogtideServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->mergeConfigFrom(__DIR__ . '/../config/logtide.php', 'logtide');
+
+        $this->app->bind(QueueIntegration::class, function ($app): QueueIntegration {
+            return new QueueIntegration(
+                $app->make(HubInterface::class),
+                (bool) $app['config']->get('logtide.tracing.queue_context', true),
+            );
+        });
 
         $this->app->singleton(HubInterface::class, function (): HubInterface {
             $config = $this->app['config']->get('logtide', []);
@@ -58,6 +66,12 @@ class LogtideServiceProvider extends ServiceProvider
 
         if ($config['queue'] ?? true) {
             $this->app->make(QueueIntegration::class)->register();
+        }
+
+        $tracing = $this->app['config']->get('logtide.tracing', []);
+
+        if ($tracing['db_queries'] ?? true) {
+            $this->app->make(QuerySpanIntegration::class)->register();
         }
     }
 

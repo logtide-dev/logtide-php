@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 namespace LogTide\Laravel\Integration;
 
+use Illuminate\Contracts\Queue\Job;
+use Illuminate\Queue\Events\JobExceptionOccurred;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Queue\Events\JobProcessing;
+use Illuminate\Queue\Events\Looping;
+use Illuminate\Queue\Queue;
 use Illuminate\Support\Facades\Event;
 use LogTide\Breadcrumb\Breadcrumb;
 use LogTide\Enum\BreadcrumbType;
@@ -14,23 +18,39 @@ use LogTide\Enum\LogLevel;
 use LogTide\Enum\SpanKind;
 use LogTide\Enum\SpanStatus;
 use LogTide\State\HubInterface;
+use LogTide\Tracing\PropagationContext;
 use LogTide\Tracing\Span;
 use WeakMap;
 
+/**
+ * Every job is a CONSUMER span with its own trace. A job dispatched while a span was active
+ * continues that trace: the trace context travels in the payload under `logtide`.
+ */
 class QueueIntegration
 {
+    private const PAYLOAD_KEY = 'logtide';
+
+    private static bool $payloadHookRegistered = false;
+
     /** @var WeakMap<object, Span> */
     private WeakMap $jobSpans;
 
+    /** the span of a job that threw, whose scope stays open until Laravel says whether it failed for good */
+    private ?Span $failedSpan = null;
+
     public function __construct(
         private readonly HubInterface $hub,
+        private readonly bool $propagateContext = true,
     ) {
         $this->jobSpans = new WeakMap();
     }
 
     public function register(): void
     {
+        $this->registerPayloadHook();
+
         Event::listen(JobProcessing::class, function (JobProcessing $event): void {
+            $this->closeFailedScope();
             $jobName = $event->job->resolveName();
 
             $this->hub->addBreadcrumb(new Breadcrumb(
@@ -44,19 +64,7 @@ class QueueIntegration
                 ],
             ));
 
-            $span = $this->hub->startSpan("queue.process {$jobName}", [
-                'kind' => SpanKind::CONSUMER,
-            ]);
-
-            $span?->setAttributes([
-                'queue.job' => $jobName,
-                'queue.name' => $event->job->getQueue(),
-                'queue.connection' => $event->connectionName,
-            ]);
-
-            if ($span !== null) {
-                $this->jobSpans[$event->job] = $span;
-            }
+            $this->startJobSpan($event->job, $event->connectionName, $jobName);
         });
 
         Event::listen(JobProcessed::class, function (JobProcessed $event): void {
@@ -73,12 +81,17 @@ class QueueIntegration
                 ],
             ));
 
-            if (isset($this->jobSpans[$event->job])) {
-                $span = $this->jobSpans[$event->job];
-                $span->setStatus(SpanStatus::OK);
-                $this->hub->finishSpan($span);
-                unset($this->jobSpans[$event->job]);
-            }
+            $this->finishJobSpan($event->job, null);
+        });
+
+        // fires for every failed attempt, also the ones that will be retried
+        Event::listen(JobExceptionOccurred::class, function (JobExceptionOccurred $event): void {
+            $this->finishJobSpan($event->job, $event->exception, keepScope: true);
+        });
+
+        // the worker is about to look for the next job: a retried failure is over
+        Event::listen(Looping::class, function (): void {
+            $this->closeFailedScope();
         });
 
         Event::listen(JobFailed::class, function (JobFailed $event): void {
@@ -97,14 +110,130 @@ class QueueIntegration
                 ],
             ));
 
-            if (isset($this->jobSpans[$event->job])) {
-                $span = $this->jobSpans[$event->job];
-                $span->setStatus(SpanStatus::ERROR, $event->exception->getMessage());
-                $this->hub->finishSpan($span);
-                unset($this->jobSpans[$event->job]);
+            $this->finishJobSpan($event->job, $event->exception, keepScope: true);
+
+            // report it inside the job's trace
+            if ($this->failedSpan !== null) {
+                $this->hub->getScope()->setSpan($this->failedSpan);
+            }
+            $this->hub->captureException($event->exception);
+            $this->closeFailedScope();
+        });
+    }
+
+    private function startJobSpan(Job $job, string $connectionName, string $jobName): void
+    {
+        try {
+            // a worker handles many jobs in one process: each one gets its own scope and trace
+            $scope = $this->hub->pushScope();
+            $scope->setPropagationContext($this->contextFromPayload($job) ?? PropagationContext::create());
+
+            $queue = $job->getQueue();
+            $attributes = [
+                'messaging.system' => (string) config("queue.connections.{$connectionName}.driver", $connectionName),
+                'messaging.operation.type' => 'process',
+                'messaging.message.id' => (string) ($job->getJobId() ?? ''),
+                'queue.job' => $jobName,
+                'queue.connection' => $connectionName,
+                'queue.attempts' => $job->attempts(),
+            ];
+            if ($queue !== null && $queue !== '') {
+                $attributes['messaging.destination.name'] = $queue;
+                $attributes['queue.name'] = $queue;
             }
 
-            $this->hub->captureException($event->exception);
+            $span = $this->hub->startSpan("queue.process {$jobName}", [
+                'kind' => SpanKind::CONSUMER,
+                'attributes' => $attributes,
+            ]);
+
+            if ($span !== null) {
+                $this->jobSpans[$job] = $span;
+            } else {
+                $this->hub->popScope();
+            }
+        } catch (\Throwable) {
+            // tracing must never break a job
+        }
+    }
+
+    private function finishJobSpan(Job $job, ?\Throwable $exception, bool $keepScope = false): void
+    {
+        if (!isset($this->jobSpans[$job])) {
+            return;
+        }
+
+        try {
+            $span = $this->jobSpans[$job];
+            unset($this->jobSpans[$job]);
+
+            if ($exception !== null) {
+                $span->recordException($exception);
+                $span->setStatus(SpanStatus::ERROR, $exception->getMessage());
+            } else {
+                $span->setStatus(SpanStatus::OK);
+            }
+            $this->hub->finishSpan($span);
+            $this->failedSpan = $keepScope ? $span : null;
+        } catch (\Throwable) {
+            // tracing must never break a job
+        } finally {
+            if (!$keepScope) {
+                $this->hub->popScope();
+            }
+        }
+    }
+
+    private function closeFailedScope(): void
+    {
+        if ($this->failedSpan !== null) {
+            $this->failedSpan = null;
+            $this->hub->popScope();
+        }
+    }
+
+    private function contextFromPayload(Job $job): ?PropagationContext
+    {
+        if (!$this->propagateContext) {
+            return null;
+        }
+
+        $carried = $job->payload()[self::PAYLOAD_KEY] ?? null;
+        if (!is_array($carried) || !is_string($carried['traceparent'] ?? null)) {
+            return null;
+        }
+
+        $traceState = is_string($carried['tracestate'] ?? null) ? $carried['tracestate'] : null;
+
+        return PropagationContext::fromTraceparent($carried['traceparent'], $traceState);
+    }
+
+    /** Puts the active span's trace context into the payload of every job that gets dispatched. */
+    private function registerPayloadHook(): void
+    {
+        if (!$this->propagateContext || self::$payloadHookRegistered || !class_exists(Queue::class)) {
+            return;
+        }
+        self::$payloadHookRegistered = true;
+
+        $hub = $this->hub;
+        Queue::createPayloadUsing(static function () use ($hub): array {
+            try {
+                $span = $hub->getScope()->getSpan();
+                if ($span === null || $span->isFinished()) {
+                    return [];
+                }
+
+                $flags = $span->isSampled() ? '01' : '00';
+                $carried = ['traceparent' => "00-{$span->getTraceId()}-{$span->getSpanId()}-{$flags}"];
+                if ($span->getTraceState() !== null) {
+                    $carried['tracestate'] = $span->getTraceState();
+                }
+
+                return [self::PAYLOAD_KEY => $carried];
+            } catch (\Throwable) {
+                return [];
+            }
         });
     }
 }

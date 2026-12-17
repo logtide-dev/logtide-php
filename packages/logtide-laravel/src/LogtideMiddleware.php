@@ -9,10 +9,8 @@ use Illuminate\Http\Request;
 use LogTide\Breadcrumb\Breadcrumb;
 use LogTide\Enum\BreadcrumbType;
 use LogTide\Enum\LogLevel;
-use LogTide\Enum\SpanKind;
-use LogTide\Enum\SpanStatus;
 use LogTide\State\HubInterface;
-use LogTide\Tracing\PropagationContext;
+use LogTide\Tracing\HttpServerSpan;
 use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 class LogtideMiddleware
@@ -34,29 +32,20 @@ class LogtideMiddleware
         }
 
         return $this->hub->withScope(function () use ($request, $next, $path) {
-            $scope = $this->hub->getScope();
-
-            $traceparent = $request->header('traceparent');
-            if (!empty($traceparent)) {
-                $context = PropagationContext::fromTraceparent($traceparent);
-                if ($context !== null) {
-                    $scope->setPropagationContext($context);
-                }
-            }
-
             $method = $request->getMethod();
             $startTime = microtime(true);
 
-            $span = $this->hub->startSpan("HTTP {$method} {$path}", [
-                'kind' => SpanKind::SERVER,
-            ]);
-
-            $span?->setAttributes([
-                'http.method' => $method,
-                'http.url' => $request->fullUrl(),
-                'http.target' => $path,
-                'http.user_agent' => $request->userAgent() ?? '',
-            ]);
+            $span = HttpServerSpan::start(
+                $this->hub,
+                $method,
+                $request->header('traceparent'),
+                $request->header('tracestate'),
+                [
+                    'http.url' => $request->fullUrl(),
+                    'http.target' => $path,
+                    'http.user_agent' => $request->userAgent() ?? '',
+                ],
+            );
 
             $this->hub->addBreadcrumb(new Breadcrumb(
                 BreadcrumbType::HTTP,
@@ -67,39 +56,57 @@ class LogtideMiddleware
             try {
                 /** @var SymfonyResponse $response */
                 $response = $next($request);
-
-                $statusCode = $response->getStatusCode();
-                $duration = (microtime(true) - $startTime) * 1000;
-
-                $span?->setAttribute('http.status_code', $statusCode);
-
-                if ($statusCode >= 500) {
-                    $span?->setStatus(SpanStatus::ERROR);
-                    $this->hub->captureLog(LogLevel::ERROR, "HTTP {$statusCode} {$method} {$path}", [
-                        'http.status_code' => $statusCode,
-                        'http.duration_ms' => round($duration, 2),
-                    ]);
-                } else {
-                    $span?->setStatus(SpanStatus::OK);
-                }
-
-                if ($span !== null) {
-                    $this->hub->finishSpan($span);
-                }
-
-                $traceparentHeader = $scope->getPropagationContext()->toTraceparent();
-                $response->headers->set('traceparent', $traceparentHeader);
-
-                return $response;
             } catch (\Throwable $e) {
-                $span?->setStatus(SpanStatus::ERROR, $e->getMessage());
-                if ($span !== null) {
-                    $this->hub->finishSpan($span);
-                }
-
+                HttpServerSpan::setRoute($span, $method, $this->routeTemplate($request));
+                HttpServerSpan::fail($this->hub, $span, $e);
                 $this->hub->captureException($e);
                 throw $e;
             }
+
+            $statusCode = $response->getStatusCode();
+
+            // the router has matched by now, which is the first time the template is known
+            HttpServerSpan::setRoute($span, $method, $this->routeTemplate($request));
+
+            if ($statusCode >= 500) {
+                $this->hub->captureLog(LogLevel::ERROR, "HTTP {$statusCode} {$method} {$path}", [
+                    'http.status_code' => $statusCode,
+                    'http.duration_ms' => round((microtime(true) - $startTime) * 1000, 2),
+                ]);
+            }
+
+            HttpServerSpan::finish($this->hub, $span, $statusCode, $this->renderedException($response, $statusCode));
+
+            $response->headers->set('traceparent', HttpServerSpan::responseTraceparent($this->hub, $span));
+
+            return $response;
         });
+    }
+
+    /** `/api/users/{id}`: the matched route's uri with every group prefix, not the path that was requested. */
+    private function routeTemplate(Request $request): ?string
+    {
+        try {
+            $route = $request->route();
+            if (!is_object($route) || !method_exists($route, 'uri')) {
+                return null;
+            }
+
+            $uri = (string) $route->uri();
+
+            return '/' . ltrim($uri, '/');
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /** Laravel renders an escaped exception into the response and keeps it on `$response->exception`. */
+    private function renderedException(SymfonyResponse $response, int $statusCode): ?\Throwable
+    {
+        if ($statusCode < 500 || !property_exists($response, 'exception')) {
+            return null;
+        }
+
+        return $response->exception instanceof \Throwable ? $response->exception : null;
     }
 }
