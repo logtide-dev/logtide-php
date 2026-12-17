@@ -38,8 +38,8 @@ class LogtideMiddleware
             $span = HttpServerSpan::start(
                 $this->hub,
                 $method,
-                $request->header('traceparent'),
-                $request->header('tracestate'),
+                $this->header($request, 'traceparent'),
+                $this->header($request, 'tracestate'),
                 [
                     'http.url' => $request->fullUrl(),
                     'http.target' => $path,
@@ -81,6 +81,13 @@ class LogtideMiddleware
 
             return $response;
         });
+    }
+
+    private function header(Request $request, string $name): ?string
+    {
+        $value = $request->header($name);
+
+        return is_string($value) ? $value : null;
     }
 
     /** `/api/users/{id}`: the matched route's uri with every group prefix, not the path that was requested. */

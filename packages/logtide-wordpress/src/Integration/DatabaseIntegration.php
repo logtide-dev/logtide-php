@@ -9,11 +9,13 @@ use LogTide\Enum\BreadcrumbType;
 use LogTide\Enum\LogLevel;
 use LogTide\Integration\IntegrationInterface;
 use LogTide\LogtideSdk;
+use LogTide\Tracing\DatabaseSpan;
 
 class DatabaseIntegration implements IntegrationInterface
 {
     public function __construct(
         private readonly float $slowQueryThresholdMs = 100.0,
+        private readonly bool $spans = true,
     ) {
     }
 
@@ -46,9 +48,19 @@ class DatabaseIntegration implements IntegrationInterface
 
         $hub = LogtideSdk::getCurrentHub();
 
+        // queries are listed in the order they ran; the start time is the fourth entry on current WordPress
+        $cursor = (float) ($_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true));
+
         foreach ($wpdb->queries as $query) {
             [$sql, $elapsed, $caller] = $query;
             $durationMs = $elapsed * 1000;
+
+            if ($this->spans) {
+                $start = isset($query[3]) && is_numeric($query[3]) ? (float) $query[3] : $cursor;
+                $cursor = $start + (float) $elapsed;
+                // WordPress builds queries with the values in them: they are masked before they leave
+                DatabaseSpan::record($hub, 'mysql', (string) $sql, $start, $cursor, $wpdb->dbname ?? null, true);
+            }
 
             if ($durationMs < $this->slowQueryThresholdMs) {
                 continue;

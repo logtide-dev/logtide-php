@@ -13,9 +13,17 @@ use LogTide\Integration\IntegrationInterface;
 use LogTide\LogtideSdk;
 use LogTide\Tracing\Span;
 
+use function LogTide\getTraceHeaders;
+
+/**
+ * Outgoing requests made with the WordPress HTTP API become CLIENT spans, and carry the
+ * `traceparent` of that span so the service on the other side continues the trace.
+ */
 class HttpApiIntegration implements IntegrationInterface
 {
-    /** @var array<string, array{span: ?Span, start: float, url: string, method: string}> */
+    private const REQUEST_ID = '_logtide_request_id';
+
+    /** @var array<string, array{span: ?Span, start: float, url: string, method: string}> pending requests by request id */
     private array $pendingRequests = [];
 
     public function getName(): string
@@ -25,8 +33,11 @@ class HttpApiIntegration implements IntegrationInterface
 
     public function setupOnce(): void
     {
-        add_filter('pre_http_request', [$this, 'onPreRequest'], 10, 3);
+        // the span has to exist before the headers are final, so it starts in http_request_args
+        add_filter('http_request_args', [$this, 'onRequestArgs'], 9999, 2);
+        add_filter('pre_http_request', [$this, 'onPreRequest'], 9999, 3);
         add_filter('http_response', [$this, 'onResponse'], 10, 3);
+        add_action('http_request_failed', [$this, 'onRequestFailed'], 10, 2);
     }
 
     public function teardown(): void
@@ -34,16 +45,60 @@ class HttpApiIntegration implements IntegrationInterface
     }
 
     /**
-     * @param false|array|\WP_Error $response
-     * @param array $parsedArgs
-     * @param string $url
-     * @return false|array|\WP_Error
+     * @param array<string, mixed> $args
+     * @return array<string, mixed>
+     */
+    public function onRequestArgs(array $args, string $url): array
+    {
+        try {
+            $hub = LogtideSdk::getCurrentHub();
+            $method = strtoupper((string) ($args['method'] ?? 'GET'));
+
+            $span = $hub->startSpan("HTTP {$method}", [
+                'kind' => SpanKind::CLIENT,
+                'attributes' => [
+                    'http.method' => $method,
+                    'http.url' => $url,
+                    'server.address' => (string) parse_url($url, PHP_URL_HOST),
+                ],
+            ]);
+
+            if ($span === null) {
+                return $args;
+            }
+
+            $headers = $args['headers'] ?? [];
+            if (is_array($headers)) {
+                foreach (getTraceHeaders() as $name => $value) {
+                    $headers[$name] = $value;
+                }
+                $args['headers'] = $headers;
+            }
+
+            // identifies this request in http_response, even when equal requests run side by side
+            $args[self::REQUEST_ID] = $span->getSpanId();
+            $this->pendingRequests[$span->getSpanId()] = [
+                'span' => $span,
+                'start' => microtime(true),
+                'url' => $url,
+                'method' => $method,
+            ];
+        } catch (\Throwable) {
+            // tracing must never break an outgoing request
+        }
+
+        return $args;
+    }
+
+    /**
+     * @param false|array<string, mixed>|\WP_Error $response
+     * @param array<string, mixed> $parsedArgs
+     * @return false|array<string, mixed>|\WP_Error
      */
     public function onPreRequest(mixed $response, array $parsedArgs, string $url): mixed
     {
         $hub = LogtideSdk::getCurrentHub();
-        $method = strtoupper($parsedArgs['method'] ?? 'GET');
-        $requestKey = $method . '|' . $url;
+        $method = strtoupper((string) ($parsedArgs['method'] ?? 'GET'));
 
         $hub->addBreadcrumb(new Breadcrumb(
             BreadcrumbType::HTTP,
@@ -55,52 +110,38 @@ class HttpApiIntegration implements IntegrationInterface
             ],
         ));
 
-        $span = $hub->startSpan("HTTP {$method}", [
-            'kind' => SpanKind::CLIENT,
-        ]);
-
-        $span?->setAttributes([
-            'http.method' => $method,
-            'http.url' => $url,
-        ]);
-
-        $this->pendingRequests[$requestKey] = [
-            'span' => $span,
-            'start' => microtime(true),
-            'url' => $url,
-            'method' => $method,
-        ];
+        // another filter answered the request itself: http_response will not run for it
+        if ($response !== false) {
+            $pending = $this->takePending($parsedArgs, $method, $url);
+            if ($pending !== null) {
+                $this->finish($pending, $response instanceof \WP_Error ? $response : null, null);
+            }
+        }
 
         return $response;
     }
 
     /**
-     * @param array|\WP_Error $response
-     * @param array $parsedArgs
-     * @param string $url
-     * @return array|\WP_Error
+     * @param array<string, mixed> $response
+     * @param array<string, mixed> $parsedArgs
+     * @return array<string, mixed>
      */
     public function onResponse(mixed $response, array $parsedArgs, string $url): mixed
     {
         $hub = LogtideSdk::getCurrentHub();
-        $method = strtoupper($parsedArgs['method'] ?? 'GET');
-        $requestKey = $method . '|' . $url;
+        $method = strtoupper((string) ($parsedArgs['method'] ?? 'GET'));
 
-        $pending = $this->pendingRequests[$requestKey] ?? null;
-        unset($this->pendingRequests[$requestKey]);
+        $pending = $this->takePending($parsedArgs, $method, $url);
 
         $duration = $pending !== null
             ? (microtime(true) - $pending['start']) * 1000
             : 0.0;
 
-        $span = $pending['span'] ?? null;
-
         if ($response instanceof \WP_Error) {
             $errorMessage = $response->get_error_message();
 
-            $span?->setStatus(SpanStatus::ERROR, $errorMessage);
-            if ($span !== null) {
-                $hub->finishSpan($span);
+            if ($pending !== null) {
+                $this->finish($pending, $response, null);
             }
 
             $hub->addBreadcrumb(new Breadcrumb(
@@ -119,17 +160,9 @@ class HttpApiIntegration implements IntegrationInterface
             return $response;
         }
 
-        $statusCode = wp_remote_retrieve_response_code($response);
-        $span?->setAttribute('http.status_code', $statusCode);
-
-        if ($statusCode >= 400) {
-            $span?->setStatus(SpanStatus::ERROR);
-        } else {
-            $span?->setStatus(SpanStatus::OK);
-        }
-
-        if ($span !== null) {
-            $hub->finishSpan($span);
+        $statusCode = (int) wp_remote_retrieve_response_code($response);
+        if ($pending !== null) {
+            $this->finish($pending, null, $statusCode);
         }
 
         $hub->addBreadcrumb(new Breadcrumb(
@@ -146,5 +179,59 @@ class HttpApiIntegration implements IntegrationInterface
         ));
 
         return $response;
+    }
+
+    /**
+     * WordPress returns a failed request without going through http_response, so this is where
+     * connection errors end their span.
+     */
+    public function onRequestFailed(\WP_Error $error, string $url): void
+    {
+        foreach ($this->pendingRequests as $id => $pending) {
+            if ($pending['url'] === $url) {
+                unset($this->pendingRequests[$id]);
+                $this->finish($pending, $error, null);
+
+                return;
+            }
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $parsedArgs
+     * @return array{span: ?Span, start: float, url: string, method: string}|null
+     */
+    private function takePending(array $parsedArgs, string $method, string $url): ?array
+    {
+        $id = $parsedArgs[self::REQUEST_ID] ?? null;
+        if (is_string($id) && isset($this->pendingRequests[$id])) {
+            $pending = $this->pendingRequests[$id];
+            unset($this->pendingRequests[$id]);
+
+            return $pending;
+        }
+
+        return null;
+    }
+
+    /** @param array{span: ?Span, start: float, url: string, method: string} $pending */
+    private function finish(array $pending, ?\WP_Error $error, ?int $statusCode): void
+    {
+        $span = $pending['span'];
+        if ($span === null) {
+            return;
+        }
+
+        try {
+            if ($error !== null) {
+                $span->setStatus(SpanStatus::ERROR, $error->get_error_message());
+            } else {
+                $span->setAttribute('http.status_code', $statusCode ?? 0);
+                $span->setStatus(($statusCode ?? 0) >= 400 ? SpanStatus::ERROR : SpanStatus::OK);
+            }
+            LogtideSdk::getCurrentHub()->finishSpan($span);
+        } catch (\Throwable) {
+            // tracing must never break an outgoing request
+        }
     }
 }
