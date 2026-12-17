@@ -80,6 +80,11 @@
       "LogTide\\WordPress\\Tests\\": "packages/logtide-wordpress/tests/"
     }
   },
+  "config": {
+    "allow-plugins": {
+      "php-http/discovery": true
+    }
+  },
   "scripts": {
     "test": "phpunit",
     "test:coverage": "phpunit --coverage-html coverage",
