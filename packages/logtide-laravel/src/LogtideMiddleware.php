@@ -58,8 +58,9 @@ class LogtideMiddleware
                 $response = $next($request);
             } catch (\Throwable $e) {
                 HttpServerSpan::setRoute($span, $method, $this->routeTemplate($request));
-                HttpServerSpan::fail($this->hub, $span, $e);
+                // captured while the span is still active, so the log carries its ids
                 $this->hub->captureException($e);
+                HttpServerSpan::fail($this->hub, $span, $e);
                 throw $e;
             }
 
