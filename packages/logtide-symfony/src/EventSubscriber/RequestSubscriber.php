@@ -7,22 +7,31 @@ namespace LogTide\Symfony\EventSubscriber;
 use LogTide\Breadcrumb\Breadcrumb;
 use LogTide\Enum\BreadcrumbType;
 use LogTide\Enum\LogLevel;
-use LogTide\Enum\SpanKind;
-use LogTide\Enum\SpanStatus;
 use LogTide\State\HubInterface;
-use LogTide\Tracing\PropagationContext;
+use LogTide\Symfony\Routing\RouteTemplateResolver;
+use LogTide\Tracing\HttpServerSpan;
 use LogTide\Tracing\Span;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\Event\ExceptionEvent;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
 use Symfony\Component\HttpKernel\Event\ResponseEvent;
+use Symfony\Component\HttpKernel\Event\TerminateEvent;
 use Symfony\Component\HttpKernel\KernelEvents;
 
 class RequestSubscriber implements EventSubscriberInterface
 {
+    private const SPAN = '_logtide_span';
+    private const SCOPE_OPEN = '_logtide_scope_open';
+    private const EXCEPTION = '_logtide_exception';
+
+    private RouteTemplateResolver $routes;
+
     public function __construct(
         private HubInterface $hub,
+        ?RouteTemplateResolver $routes = null,
     ) {
+        $this->routes = $routes ?? new RouteTemplateResolver();
     }
 
     public static function getSubscribedEvents(): array
@@ -31,6 +40,7 @@ class RequestSubscriber implements EventSubscriberInterface
             KernelEvents::REQUEST => ['onKernelRequest', 256],
             KernelEvents::RESPONSE => ['onKernelResponse', 0],
             KernelEvents::EXCEPTION => ['onKernelException', 0],
+            KernelEvents::TERMINATE => ['onKernelTerminate', -256],
         ];
     }
 
@@ -42,38 +52,32 @@ class RequestSubscriber implements EventSubscriberInterface
 
         $request = $event->getRequest();
 
-        $traceparent = $request->headers->get('traceparent');
-        if ($traceparent !== null) {
-            $propagationContext = PropagationContext::fromTraceparent($traceparent);
-            if ($propagationContext !== null) {
-                $this->hub->getScope()->setPropagationContext($propagationContext);
-            }
-        }
-
         $this->hub->pushScope();
+        $request->attributes->set(self::SCOPE_OPEN, true);
 
         $scope = $this->hub->getScope();
         $scope->setTag('http.method', $request->getMethod());
         $scope->setTag('http.url', $request->getUri());
 
-        $startTime = microtime(true);
-        $request->attributes->set('_logtide_start_time', $startTime);
+        $request->attributes->set('_logtide_start_time', microtime(true));
 
-        $span = $this->hub->startSpan('http.server', [
-            'kind' => SpanKind::SERVER,
-        ]);
+        // The router listener (priority 32) has not run yet, so the route is normally unknown here and
+        // the span is renamed when the response is ready.
+        $span = HttpServerSpan::start(
+            $this->hub,
+            $request->getMethod(),
+            $request->headers->get('traceparent'),
+            $request->headers->get('tracestate'),
+            [
+                'http.url' => $request->getUri(),
+                'http.target' => $request->getPathInfo(),
+                'http.host' => $request->getHost(),
+            ],
+            $this->routeTemplate($request),
+        );
 
         if ($span !== null) {
-            $span->setAttribute('http.method', $request->getMethod());
-            $span->setAttribute('http.url', $request->getUri());
-            $span->setAttribute('http.target', $request->getPathInfo());
-            $span->setAttribute('http.host', $request->getHost());
-
-            if ($request->attributes->get('_route') !== null) {
-                $span->setAttribute('http.route', $request->attributes->get('_route'));
-            }
-
-            $request->attributes->set('_logtide_span', $span);
+            $request->attributes->set(self::SPAN, $span);
         }
 
         $this->hub->addBreadcrumb(new Breadcrumb(
@@ -95,18 +99,12 @@ class RequestSubscriber implements EventSubscriberInterface
         }
 
         $request = $event->getRequest();
-        $response = $event->getResponse();
-        $statusCode = $response->getStatusCode();
+        $statusCode = $event->getResponse()->getStatusCode();
 
-        /** @var Span|null $span */
-        $span = $request->attributes->get('_logtide_span');
-        if ($span !== null) {
-            $span->setAttribute('http.status_code', $statusCode);
+        $span = $request->attributes->get(self::SPAN);
+        $span = $span instanceof Span ? $span : null;
 
-            $status = $statusCode >= 500 ? SpanStatus::ERROR : SpanStatus::OK;
-            $span->finish($status);
-            $this->hub->finishSpan($span);
-        }
+        HttpServerSpan::setRoute($span, $request->getMethod(), $this->routeTemplate($request));
 
         if ($statusCode >= 500) {
             $this->hub->captureLog(
@@ -120,7 +118,12 @@ class RequestSubscriber implements EventSubscriberInterface
             );
         }
 
-        $this->hub->popScope();
+        if ($span !== null && !$span->isFinished()) {
+            $exception = $request->attributes->get(self::EXCEPTION);
+            HttpServerSpan::finish($this->hub, $span, $statusCode, $exception instanceof \Throwable ? $exception : null);
+        }
+
+        $this->closeScope($request);
     }
 
     public function onKernelException(ExceptionEvent $event): void
@@ -134,14 +137,36 @@ class RequestSubscriber implements EventSubscriberInterface
 
         $this->hub->captureException($exception);
 
-        /** @var Span|null $span */
-        $span = $request->attributes->get('_logtide_span');
-        if ($span !== null) {
-            $span->setAttribute('error', true);
-            $span->setAttribute('error.type', get_class($exception));
-            $span->setAttribute('error.message', $exception->getMessage());
-            $span->finish(SpanStatus::ERROR, $exception->getMessage());
-            $this->hub->finishSpan($span);
+        // the span ends in onKernelResponse, which every error response goes through, once the status is known
+        $request->attributes->set(self::EXCEPTION, $exception);
+    }
+
+    /** Safety net: a request that never reached the response event still ends its span and scope. */
+    public function onKernelTerminate(TerminateEvent $event): void
+    {
+        $request = $event->getRequest();
+
+        $span = $request->attributes->get(self::SPAN);
+        if ($span instanceof Span && !$span->isFinished()) {
+            HttpServerSpan::setRoute($span, $request->getMethod(), $this->routeTemplate($request));
+            HttpServerSpan::finish($this->hub, $span, $event->getResponse()?->getStatusCode() ?? 500);
         }
+
+        $this->closeScope($request);
+    }
+
+    private function closeScope(Request $request): void
+    {
+        if ($request->attributes->get(self::SCOPE_OPEN) === true) {
+            $request->attributes->set(self::SCOPE_OPEN, false);
+            $this->hub->popScope();
+        }
+    }
+
+    private function routeTemplate(Request $request): ?string
+    {
+        $route = $request->attributes->get('_route');
+
+        return is_string($route) ? $this->routes->resolve($route) : null;
     }
 }
