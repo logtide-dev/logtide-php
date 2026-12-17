@@ -80,6 +80,7 @@ return [
     ],
     'tracing' => [
         'db_queries' => true,    // every query becomes a CLIENT span (query text only, never bindings)
+        'queue' => true,         // every queue job becomes a CONSUMER span, independent of breadcrumbs.queue
         'queue_context' => true, // jobs continue the trace of the request that dispatched them
     ],
     'skip_paths' => ['/health', '/healthz'],
@@ -132,12 +133,13 @@ Logtide::captureException($exception);
   the exception on the span.
 - **Queries** become CLIENT spans of the active span with `db.system` and `db.query.text` (placeholders, no bindings) when the
   trace is sampled. Turn them off with `tracing.db_queries` or `LOGTIDE_TRACE_DB_QUERIES=false`.
-- **Queue jobs** are CONSUMER spans (`queue.process {job}`) with `messaging.system` and `messaging.destination.name`. Every job
+- **Queue jobs** (`tracing.queue`, on by default, independent of `breadcrumbs.queue`) are CONSUMER spans (`queue.process {job}`) with `messaging.system` and `messaging.destination.name`. Every job
   gets its own trace, also in a long running worker. A job dispatched while a span was active carries its trace context in the
   payload (`logtide` key, added through `Queue::createPayloadUsing`) and continues that trace; turn that off with
   `tracing.queue_context`. Failed attempts, retried ones too, end their span with the exception.
 - **OpenTelemetry**: call `\LogTide\configureOpenTelemetry([...])` in a service provider and the middleware uses the active
-  OpenTelemetry span instead of starting its own.
+  OpenTelemetry span instead of starting its own. The package's own `init()` from `config/logtide.php` still has to run, the
+  preset does not replace it.
 
 ---
 

@@ -6,7 +6,6 @@ namespace LogTide\WordPress;
 
 use LogTide\Breadcrumb\Breadcrumb;
 use LogTide\Enum\BreadcrumbType;
-use LogTide\Enum\LogLevel;
 use LogTide\LogtideSdk;
 use LogTide\State\HubInterface;
 use LogTide\Tracing\HttpServerSpan;
@@ -120,22 +119,6 @@ class LogtideWordPress
 
         add_action('shutdown', static function () use ($hub): void {
             $hub->flush();
-        });
-
-        add_filter('wp_die_handler', static function (callable $handler) use ($hub): callable {
-            return static function ($message, $title = '', $args = []) use ($handler, $hub): void {
-                if ($message instanceof \WP_Error) {
-                    $hub->captureLog(
-                        LogLevel::ERROR,
-                        $message->get_error_message(),
-                        ['code' => $message->get_error_code()],
-                    );
-                } elseif (is_string($message) && !empty($message)) {
-                    $hub->captureLog(LogLevel::ERROR, $message);
-                }
-
-                $handler($message, $title, $args);
-            };
         });
 
         add_action('wp_redirect', static function (string $location) use ($hub): string {

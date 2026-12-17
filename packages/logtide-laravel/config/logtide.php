@@ -36,6 +36,9 @@ return [
         // every database query becomes a CLIENT span of the active span (query text only, never bindings)
         'db_queries' => (bool) env('LOGTIDE_TRACE_DB_QUERIES', true),
 
+        // every queue job becomes a CONSUMER span, independent of breadcrumbs.queue
+        'queue' => (bool) env('LOGTIDE_TRACE_QUEUE', true),
+
         // jobs continue the trace of the request that dispatched them
         'queue_context' => (bool) env('LOGTIDE_TRACE_QUEUE_CONTEXT', true),
     ],

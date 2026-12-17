@@ -39,6 +39,14 @@ Tracing release. Spans now line up with what the LogTide 1.9 trace explorer expe
 - A 4xx HTTP exception of Slim or Symfony that passes through the middleware (a 404, a 403) keeps its `exception` event and status code but no longer marks the span as an error.
 - The OTLP instrumentation scope reports the SDK name and its real version instead of a hardcoded `1.0.0`.
 - Span timestamps use `hrtime()` for the duration, so they have nanosecond resolution and cannot go backwards.
+- Laravel: queue job spans no longer depend on `breadcrumbs.queue`. Turning the queue breadcrumbs off also turned the job spans off. New `tracing.queue` setting (`LOGTIDE_TRACE_QUEUE`, default on) controls the spans, `breadcrumbs.queue` only the breadcrumbs
+- WordPress: `wp_die()` was logged twice, once by `LogtideWordPress::init()` and once by `WordPressIntegration`, which both added a `wp_die_handler` filter. It is logged once now (with the `wp_die:` prefix, error code and data)
+- README: `\LogTide\configureOpenTelemetry()` only sets up OpenTelemetry, `\LogTide\init()` (or the framework package's own setup) is still needed
+
+### Security
+
+No published package requires a vulnerable dependency. `logtide/logtide` only requires `psr/*`; Guzzle, Monolog and OpenTelemetry are optional (`suggest`), and the `^6.4 || ^7.0` Symfony, `^10 || ^11 || ^12` Laravel and `slim/slim ^4.0` constraints all allow the patched releases. Advisories in Symfony (`http-kernel`, `http-foundation`, `config`, `mime`), Slim, Guzzle, `guzzlehttp/psr7` and Carbon are in the frameworks you already run: run `composer update` in your application to get them. Symfony 7.0 to 7.3 are end of life and only 6.4.53+, 7.4.27+ and 8.x are patched, and Carbon 2.x (Laravel 10) has no patched release; the SDK does not use Carbon. The development install is updated to the patched releases.
+
 ## [0.8.2] - 2026-08-21
 
 ### Fixed

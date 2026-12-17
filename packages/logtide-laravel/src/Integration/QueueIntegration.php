@@ -27,6 +27,10 @@ use WeakMap;
 /**
  * Every job is a CONSUMER span with its own trace. A job dispatched while a span was active
  * continues that trace: the trace context travels in the payload under `logtide`.
+ *
+ * Breadcrumbs and tracing are independent: `$breadcrumbs` (config `breadcrumbs.queue`) only controls the
+ * "Processing job" style breadcrumbs, `$tracing` (config `tracing.queue`) the job spans and the trace
+ * context in the payload.
  */
 class QueueIntegration
 {
@@ -43,6 +47,8 @@ class QueueIntegration
     public function __construct(
         private readonly HubInterface $hub,
         private readonly bool $propagateContext = true,
+        private readonly bool $breadcrumbs = true,
+        private readonly bool $tracing = true,
     ) {
         $this->jobSpans = new WeakMap();
     }
@@ -55,33 +61,39 @@ class QueueIntegration
             $this->closeFailedScope();
             $jobName = $event->job->resolveName();
 
-            $this->hub->addBreadcrumb(new Breadcrumb(
-                type: BreadcrumbType::CUSTOM,
-                message: "Processing job: {$jobName}",
-                category: 'queue.process',
-                data: [
-                    'job' => $jobName,
-                    'queue' => $event->job->getQueue(),
-                    'connection' => $event->connectionName,
-                ],
-            ));
+            if ($this->breadcrumbs) {
+                $this->hub->addBreadcrumb(new Breadcrumb(
+                    type: BreadcrumbType::CUSTOM,
+                    message: "Processing job: {$jobName}",
+                    category: 'queue.process',
+                    data: [
+                        'job' => $jobName,
+                        'queue' => $event->job->getQueue(),
+                        'connection' => $event->connectionName,
+                    ],
+                ));
+            }
 
-            $this->startJobSpan($event->job, $event->connectionName, $jobName);
+            if ($this->tracing) {
+                $this->startJobSpan($event->job, $event->connectionName, $jobName);
+            }
         });
 
         Event::listen(JobProcessed::class, function (JobProcessed $event): void {
-            $jobName = $event->job->resolveName();
+            if ($this->breadcrumbs) {
+                $jobName = $event->job->resolveName();
 
-            $this->hub->addBreadcrumb(new Breadcrumb(
-                type: BreadcrumbType::CUSTOM,
-                message: "Processed job: {$jobName}",
-                category: 'queue.processed',
-                data: [
-                    'job' => $jobName,
-                    'queue' => $event->job->getQueue(),
-                    'connection' => $event->connectionName,
-                ],
-            ));
+                $this->hub->addBreadcrumb(new Breadcrumb(
+                    type: BreadcrumbType::CUSTOM,
+                    message: "Processed job: {$jobName}",
+                    category: 'queue.processed',
+                    data: [
+                        'job' => $jobName,
+                        'queue' => $event->job->getQueue(),
+                        'connection' => $event->connectionName,
+                    ],
+                ));
+            }
 
             $this->finishJobSpan($event->job, null);
         });
@@ -104,20 +116,22 @@ class QueueIntegration
         });
 
         Event::listen(JobFailed::class, function (JobFailed $event): void {
-            $jobName = $event->job->resolveName();
+            if ($this->breadcrumbs) {
+                $jobName = $event->job->resolveName();
 
-            $this->hub->addBreadcrumb(new Breadcrumb(
-                type: BreadcrumbType::CUSTOM,
-                message: "Failed job: {$jobName}",
-                category: 'queue.failed',
-                level: LogLevel::ERROR,
-                data: [
-                    'job' => $jobName,
-                    'queue' => $event->job->getQueue(),
-                    'connection' => $event->connectionName,
-                    'exception' => $event->exception->getMessage(),
-                ],
-            ));
+                $this->hub->addBreadcrumb(new Breadcrumb(
+                    type: BreadcrumbType::CUSTOM,
+                    message: "Failed job: {$jobName}",
+                    category: 'queue.failed',
+                    level: LogLevel::ERROR,
+                    data: [
+                        'job' => $jobName,
+                        'queue' => $event->job->getQueue(),
+                        'connection' => $event->connectionName,
+                        'exception' => $event->exception->getMessage(),
+                    ],
+                ));
+            }
 
             $this->finishJobSpan($event->job, $event->exception, keepScope: true);
 
@@ -227,7 +241,7 @@ class QueueIntegration
     /** Puts the active span's trace context into the payload of every job that gets dispatched. */
     private function registerPayloadHook(): void
     {
-        if (!$this->propagateContext || self::$payloadHookRegistered || !class_exists(Queue::class)) {
+        if (!$this->tracing || !$this->propagateContext || self::$payloadHookRegistered || !class_exists(Queue::class)) {
             return;
         }
         self::$payloadHookRegistered = true;

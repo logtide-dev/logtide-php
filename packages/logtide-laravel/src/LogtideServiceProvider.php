@@ -23,6 +23,8 @@ class LogtideServiceProvider extends ServiceProvider
             return new QueueIntegration(
                 $app->make(HubInterface::class),
                 (bool) $app['config']->get('logtide.tracing.queue_context', true),
+                (bool) $app['config']->get('logtide.breadcrumbs.queue', true),
+                (bool) $app['config']->get('logtide.tracing.queue', true),
             );
         });
 
@@ -64,11 +66,12 @@ class LogtideServiceProvider extends ServiceProvider
             $this->app->make(CacheBreadcrumbIntegration::class)->register();
         }
 
-        if ($config['queue'] ?? true) {
+        $tracing = $this->app['config']->get('logtide.tracing', []);
+
+        // job spans and job breadcrumbs are separate switches: the integration is needed if either is on
+        if (($config['queue'] ?? true) || ($tracing['queue'] ?? true)) {
             $this->app->make(QueueIntegration::class)->register();
         }
-
-        $tracing = $this->app['config']->get('logtide.tracing', []);
 
         if ($tracing['db_queries'] ?? true) {
             $this->app->make(QuerySpanIntegration::class)->register();
