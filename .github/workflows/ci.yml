@@ -43,6 +43,11 @@ jobs:
           key: ${{ runner.os }}-composer-${{ matrix.php }}-${{ hashFiles('**/composer.json') }}
           restore-keys: ${{ runner.os }}-composer-${{ matrix.php }}-
 
+      # OpenTelemetry and the patched Laravel releases need PHP 8.2. Their tests skip when the packages are missing.
+      - name: Drop dev packages that need PHP 8.2
+        if: matrix.php == '8.1'
+        run: composer remove --dev --no-update open-telemetry/api open-telemetry/sdk open-telemetry/exporter-otlp illuminate/support illuminate/http illuminate/contracts
+
       - name: Install dependencies
         run: composer install --prefer-dist --no-progress
 
