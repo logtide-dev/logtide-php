@@ -5,6 +5,48 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-17
+
+Tracing release. Spans now line up with what the LogTide 1.9 trace explorer expects. The `logtide/logtide-*` packages require `logtide/logtide` `^0.9`.
+
+### Added
+
+- OpenTelemetry preset: `\LogTide\configureOpenTelemetry(array $config)` (also `LogTide\OpenTelemetry\Preset::configureTracing()`) sets up the official OpenTelemetry SDK to export traces to LogTide. Config: `dsn` or `api_url` + `api_key`, `service`, `environment`, `release`, `traces_sample_rate`, `set_global`. It registers the global provider and the W3C propagator and exports OTLP/HTTP to `/v1/otlp/traces` with `X-API-Key`. The sampler is parent based and applies the trace id rule to roots. `open-telemetry/api`, `open-telemetry/sdk` and `open-telemetry/exporter-otlp` are in `suggest`, not required.
+- With the preset on, the HTTP middleware and integrations no longer open a second server span: they use the active OpenTelemetry span (or start one through OpenTelemetry when none is active). Logs carry the ids of the active OpenTelemetry span, also without the preset.
+- `Span::recordException()`, `Span::addLink()`, `Span::updateName()`, links and attributes as `startSpan()` options, an `$endTime` argument on `Span::finish()`, `Span::isSampled()`, `Span::getTraceState()`.
+- `tracestate` support: an inbound `tracestate` is put on the spans as it is and sent along with outgoing `traceparent` headers. New helpers `\LogTide\getTracestate()` and `\LogTide\getTraceHeaders()`; `continueTrace()` takes an optional tracestate.
+- Database queries become CLIENT spans (`db.system`, `db.query.text`, never bindings) when there is an active sampled span: Laravel (`tracing.db_queries`, default on) and WordPress (`db_spans`, default on, needs `SAVEQUERIES`, literals are masked). `LogTide\Tracing\DatabaseSpan` does it for known durations. The Symfony Doctrine integration is not wired into DBAL, so it has no spans.
+- Laravel queue jobs are CONSUMER spans with `messaging.system`, `messaging.destination.name` and `messaging.message.id`, each in its own trace. The trace context of the dispatching span travels in the job payload (`logtide` key, `tracing.queue_context`, default on) so a job continues the trace of the request that queued it.
+- WordPress: every web request is a SERVER span (`trace_requests`, default on), and outgoing HTTP API requests send `traceparent` and `tracestate`.
+
+### Changed
+
+- Server span names are `{METHOD} {route template}` (`GET /users/{id}`, mount prefixes included) and `http.route` holds the template. When no route is known the name is just `{METHOD}`; the path stays in `http.target`. This replaces `HTTP GET /raw/path` (Laravel, PSR-15), `http.server` (Symfony) and the route name in `http.route` (Symfony). Slim needs `new LogtideMiddleware(routeResolver: $app->getRouteResolver())` when it runs before the routing middleware, and Slim no longer reports the raw path as the route. `Psr15Middleware` takes an optional route resolver callable.
+- Sampling is decided once per trace. `traces_sample_rate` applies to roots only, by trace id (`T = ceil((1 - rate) * 2^56)`, kept when the last 14 hex digits of the trace id are at or above `T`); sampled roots carry `ot=th:<T>` in `tracestate` when the rate is between 0 and 1. Children and requests with a `traceparent` follow the parent: flag `00` means the spans are not exported (logs still are). Before, every span was sampled on its own when it finished, so traces lost random spans.
+- A valid inbound `traceparent` is now the parent of the server span (it was ignored by `Hub::startSpan`). All-zero ids, non hex ids and extra fields are rejected.
+- Finishing a span makes the previous one active again. Before, the finished span stayed on the scope and the next span became its child, so every job of a queue worker ended up in one trace. Each queue job, console command and request now starts its own trace unless it carries a context.
+- The response `traceparent` (Laravel, PSR-15, Slim) uses the server span's id and its real sampled flag, `getTraceparent()` uses the real sampled flag too.
+- Spans left open when the process ends are finished and exported at shutdown (client aborts, fatal errors). Symfony ends the request span on `kernel.terminate` if no response event came.
+- Exceptions escaping a traced unit add an `exception` span event (`exception.type`, `exception.message`, `exception.stacktrace`) and set status error. HTTP 5xx is an error. Other statuses are reported as before.
+- Laravel queue spans also end when an attempt throws (`JobExceptionOccurred`), which used to leave the span open for jobs that were retried.
+- WordPress outbound spans are keyed by a per request id instead of `method|url`, so equal parallel requests no longer collide, and failed or non blocking requests end their span.
+- Symfony registers `RequestSubscriber` with an optional `RouteTemplateResolver` argument; the console span is named `console.command {name}`.
+
+### Fixed
+
+- `flush_interval` was never read: the batch transport only sent at `batch_size` or at the end of the process, so in a queue worker with little traffic spans and logs stayed in memory. It is now checked when something is added (flush when the last attempt is older than the interval; `0` turns it off) and `Hub::flushIfDue()` / `Client::flushIfDue()` do the same for long running processes. There is no background timer. A timed flush makes a single attempt without retry backoff, a failed one counts as the attempt for that interval and keeps its data, so a server that is down costs one failed request per interval. The Laravel queue integration calls it on `Looping` and `WorkerStopping`, the Symfony console subscriber on Messenger's `WorkerRunningEvent`. A long running console command that is not a Messenger worker has no hook; call `Hub::flushIfDue()` in its loop.
+- `Span::addEvent()` attributes were sent as a JSON object, which made LogTide refuse the whole batch. Event and link attributes are lists of `{key, value}` like span attributes, and arrays become `arrayValue`. Non finite floats and invalid UTF-8 no longer break encoding.
+- A 4xx HTTP exception of Slim or Symfony that passes through the middleware (a 404, a 403) keeps its `exception` event and status code but no longer marks the span as an error.
+- The OTLP instrumentation scope reports the SDK name and its real version instead of a hardcoded `1.0.0`.
+- Span timestamps use `hrtime()` for the duration, so they have nanosecond resolution and cannot go backwards.
+- Laravel: queue job spans no longer depend on `breadcrumbs.queue`. Turning the queue breadcrumbs off also turned the job spans off. New `tracing.queue` setting (`LOGTIDE_TRACE_QUEUE`, default on) controls the spans, `breadcrumbs.queue` only the breadcrumbs
+- WordPress: `wp_die()` was logged twice, once by `LogtideWordPress::init()` and once by `WordPressIntegration`, which both added a `wp_die_handler` filter. It is logged once now (with the `wp_die:` prefix, error code and data)
+- README: `\LogTide\configureOpenTelemetry()` only sets up OpenTelemetry, `\LogTide\init()` (or the framework package's own setup) is still needed
+
+### Security
+
+No published package requires a vulnerable dependency. `logtide/logtide` only requires `psr/*`; Guzzle, Monolog and OpenTelemetry are optional (`suggest`), and the `^6.4 || ^7.0` Symfony, `^10 || ^11 || ^12` Laravel and `slim/slim ^4.0` constraints all allow the patched releases. Advisories in Symfony (`http-kernel`, `http-foundation`, `config`, `mime`), Slim, Guzzle, `guzzlehttp/psr7` and Carbon are in the frameworks you already run: run `composer update` in your application to get them. Symfony 7.0 to 7.3 are end of life and only 6.4.53+, 7.4.27+ and 8.x are patched, and Carbon 2.x (Laravel 10) has no patched release; the SDK does not use Carbon. The development install is updated to the patched releases.
+
 ## [0.8.2] - 2026-08-21
 
 ### Fixed

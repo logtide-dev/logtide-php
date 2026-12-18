@@ -8,7 +8,9 @@ use LogTide\Breadcrumb\Breadcrumb;
 use LogTide\Enum\BreadcrumbType;
 use LogTide\Enum\LogLevel;
 use LogTide\Enum\SpanStatus;
+use LogTide\State\Hub;
 use LogTide\State\HubInterface;
+use LogTide\Tracing\PropagationContext;
 use LogTide\Tracing\Span;
 use Symfony\Component\Console\ConsoleEvents;
 use Symfony\Component\Console\Event\ConsoleCommandEvent;
@@ -31,6 +33,8 @@ class ConsoleSubscriber implements EventSubscriberInterface
             ConsoleEvents::COMMAND => ['onConsoleCommand', 128],
             ConsoleEvents::TERMINATE => ['onConsoleTerminate', -128],
             ConsoleEvents::ERROR => ['onConsoleError', 0],
+            // by name: symfony/messenger is optional. Fired on every iteration of `messenger:consume`, idle ones too.
+            'Symfony\Component\Messenger\Event\WorkerRunningEvent' => ['onWorkerRunning', 0],
         ];
     }
 
@@ -43,14 +47,12 @@ class ConsoleSubscriber implements EventSubscriberInterface
 
         $scope = $this->hub->getScope();
         $scope->setTag('console.command', $commandName);
+        // a worker runs many commands in one process: every command is its own trace
+        $scope->setPropagationContext(PropagationContext::create());
 
-        $this->currentSpan = $this->hub->startSpan('console.command', [
-            'description' => $commandName,
+        $this->currentSpan = $this->hub->startSpan("console.command {$commandName}", [
+            'attributes' => ['console.command' => $commandName],
         ]);
-
-        if ($this->currentSpan !== null) {
-            $this->currentSpan->setAttribute('console.command', $commandName);
-        }
 
         $this->hub->addBreadcrumb(new Breadcrumb(
             type: BreadcrumbType::CONSOLE,
@@ -70,13 +72,23 @@ class ConsoleSubscriber implements EventSubscriberInterface
         if ($this->currentSpan !== null) {
             $this->currentSpan->setAttribute('console.exit_code', $exitCode);
 
-            $status = $exitCode === 0 ? SpanStatus::OK : SpanStatus::ERROR;
-            $this->currentSpan->finish($status);
+            // an error reported earlier already set the status and its message
+            if ($this->currentSpan->getStatus() !== SpanStatus::ERROR) {
+                $this->currentSpan->setStatus($exitCode === 0 ? SpanStatus::OK : SpanStatus::ERROR);
+            }
             $this->hub->finishSpan($this->currentSpan);
             $this->currentSpan = null;
         }
 
         $this->hub->popScope();
+    }
+
+    /** Sends what is due by `flush_interval` between messages of a Messenger worker. */
+    public function onWorkerRunning(object $event): void
+    {
+        if ($this->hub instanceof Hub) {
+            $this->hub->flushIfDue();
+        }
     }
 
     public function onConsoleError(ConsoleErrorEvent $event): void
@@ -89,6 +101,8 @@ class ConsoleSubscriber implements EventSubscriberInterface
             $this->currentSpan->setAttribute('error', true);
             $this->currentSpan->setAttribute('error.type', get_class($error));
             $this->currentSpan->setAttribute('error.message', $error->getMessage());
+            $this->currentSpan->recordException($error);
+            $this->currentSpan->setStatus(SpanStatus::ERROR, $error->getMessage());
         }
     }
 }

@@ -86,6 +86,26 @@ parameters:
 			path: packages/logtide-laravel/src/Integration/QueryBreadcrumbIntegration.php
 
 		-
+			message: "#^Access to property \\$connection on an unknown class Illuminate\\\\Database\\\\Events\\\\QueryExecuted\\.$#"
+			count: 2
+			path: packages/logtide-laravel/src/Integration/QuerySpanIntegration.php
+
+		-
+			message: "#^Access to property \\$sql on an unknown class Illuminate\\\\Database\\\\Events\\\\QueryExecuted\\.$#"
+			count: 1
+			path: packages/logtide-laravel/src/Integration/QuerySpanIntegration.php
+
+		-
+			message: "#^Access to property \\$time on an unknown class Illuminate\\\\Database\\\\Events\\\\QueryExecuted\\.$#"
+			count: 1
+			path: packages/logtide-laravel/src/Integration/QuerySpanIntegration.php
+
+		-
+			message: "#^Parameter \\$query of anonymous function has invalid type Illuminate\\\\Database\\\\Events\\\\QueryExecuted\\.$#"
+			count: 1
+			path: packages/logtide-laravel/src/Integration/QuerySpanIntegration.php
+
+		-
 			message: "#^Access to property \\$connectionName on an unknown class Illuminate\\\\Queue\\\\Events\\\\JobFailed\\.$#"
 			count: 1
 			path: packages/logtide-laravel/src/Integration/QueueIntegration.php
@@ -101,23 +121,38 @@ parameters:
 			path: packages/logtide-laravel/src/Integration/QueueIntegration.php
 
 		-
+			message: "#^Access to property \\$exception on an unknown class Illuminate\\\\Queue\\\\Events\\\\JobExceptionOccurred\\.$#"
+			count: 1
+			path: packages/logtide-laravel/src/Integration/QueueIntegration.php
+
+		-
 			message: "#^Access to property \\$exception on an unknown class Illuminate\\\\Queue\\\\Events\\\\JobFailed\\.$#"
 			count: 3
 			path: packages/logtide-laravel/src/Integration/QueueIntegration.php
 
 		-
+			message: "#^Access to property \\$job on an unknown class Illuminate\\\\Queue\\\\Events\\\\JobExceptionOccurred\\.$#"
+			count: 1
+			path: packages/logtide-laravel/src/Integration/QueueIntegration.php
+
+		-
 			message: "#^Access to property \\$job on an unknown class Illuminate\\\\Queue\\\\Events\\\\JobFailed\\.$#"
-			count: 5
+			count: 3
 			path: packages/logtide-laravel/src/Integration/QueueIntegration.php
 
 		-
 			message: "#^Access to property \\$job on an unknown class Illuminate\\\\Queue\\\\Events\\\\JobProcessed\\.$#"
-			count: 5
+			count: 3
 			path: packages/logtide-laravel/src/Integration/QueueIntegration.php
 
 		-
 			message: "#^Access to property \\$job on an unknown class Illuminate\\\\Queue\\\\Events\\\\JobProcessing\\.$#"
-			count: 4
+			count: 3
+			path: packages/logtide-laravel/src/Integration/QueueIntegration.php
+
+		-
+			message: "#^Class Illuminate\\\\Queue\\\\Events\\\\JobExceptionOccurred not found\\.$#"
+			count: 1
 			path: packages/logtide-laravel/src/Integration/QueueIntegration.php
 
 		-
@@ -132,6 +167,31 @@ parameters:
 
 		-
 			message: "#^Class Illuminate\\\\Queue\\\\Events\\\\JobProcessing not found\\.$#"
+			count: 1
+			path: packages/logtide-laravel/src/Integration/QueueIntegration.php
+
+		-
+			message: "#^Class Illuminate\\\\Queue\\\\Events\\\\Looping not found\\.$#"
+			count: 1
+			path: packages/logtide-laravel/src/Integration/QueueIntegration.php
+
+		-
+			message: "#^Class Illuminate\\\\Queue\\\\Events\\\\WorkerStopping not found\\.$#"
+			count: 1
+			path: packages/logtide-laravel/src/Integration/QueueIntegration.php
+
+		-
+			message: "#^Expression on left side of \\?\\? is not nullable\\.$#"
+			count: 1
+			path: packages/logtide-laravel/src/Integration/QueueIntegration.php
+
+		-
+			message: "#^Function config not found\\.$#"
+			count: 1
+			path: packages/logtide-laravel/src/Integration/QueueIntegration.php
+
+		-
+			message: "#^Parameter \\$event of anonymous function has invalid type Illuminate\\\\Queue\\\\Events\\\\JobExceptionOccurred\\.$#"
 			count: 1
 			path: packages/logtide-laravel/src/Integration/QueueIntegration.php
 
@@ -156,12 +216,12 @@ parameters:
 			path: packages/logtide-laravel/src/LogChannel.php
 
 		-
-			message: "#^Function config not found\\.$#"
+			message: "#^Call to method uri\\(\\) on an unknown class Illuminate\\\\Routing\\\\Route\\.$#"
 			count: 1
 			path: packages/logtide-laravel/src/LogtideMiddleware.php
 
 		-
-			message: "#^Parameter \\#1 \\$traceparent of static method LogTide\\\\Tracing\\\\PropagationContext\\:\\:fromTraceparent\\(\\) expects string, array\\|string given\\.$#"
+			message: "#^Function config not found\\.$#"
 			count: 1
 			path: packages/logtide-laravel/src/LogtideMiddleware.php
 
@@ -172,7 +232,7 @@ parameters:
 
 		-
 			message: "#^Cannot access offset 'config' on Illuminate\\\\Contracts\\\\Foundation\\\\Application\\.$#"
-			count: 3
+			count: 4
 			path: packages/logtide-laravel/src/LogtideServiceProvider.php
 
 		-
@@ -191,7 +251,17 @@ parameters:
 			path: packages/logtide-symfony/src/Integration/DoctrineIntegration.php
 
 		-
+			message: "#^Access to protected property wpdb\\:\\:\\$dbname\\.$#"
+			count: 1
+			path: packages/logtide-wordpress/src/Integration/DatabaseIntegration.php
+
+		-
 			message: "#^Negated boolean expression is always false\\.$#"
+			count: 1
+			path: packages/logtide-wordpress/src/Integration/DatabaseIntegration.php
+
+		-
+			message: "#^Offset 3 on array\\{string, float, string, float, array\\} in isset\\(\\) always exists and is not nullable\\.$#"
 			count: 1
 			path: packages/logtide-wordpress/src/Integration/DatabaseIntegration.php
 
@@ -211,39 +281,14 @@ parameters:
 			path: packages/logtide-wordpress/src/Integration/DatabaseIntegration.php
 
 		-
-			message: "#^Method LogTide\\\\WordPress\\\\Integration\\\\HttpApiIntegration\\:\\:onPreRequest\\(\\) has parameter \\$parsedArgs with no value type specified in iterable type array\\.$#"
+			message: "#^Right side of && is always true\\.$#"
 			count: 1
-			path: packages/logtide-wordpress/src/Integration/HttpApiIntegration.php
+			path: packages/logtide-wordpress/src/Integration/DatabaseIntegration.php
 
 		-
-			message: "#^Method LogTide\\\\WordPress\\\\Integration\\\\HttpApiIntegration\\:\\:onPreRequest\\(\\) has parameter \\$response with no value type specified in iterable type array\\.$#"
+			message: "#^Else branch is unreachable because ternary operator condition is always true\\.$#"
 			count: 1
 			path: packages/logtide-wordpress/src/Integration/HttpApiIntegration.php
-
-		-
-			message: "#^Method LogTide\\\\WordPress\\\\Integration\\\\HttpApiIntegration\\:\\:onPreRequest\\(\\) return type has no value type specified in iterable type array\\.$#"
-			count: 1
-			path: packages/logtide-wordpress/src/Integration/HttpApiIntegration.php
-
-		-
-			message: "#^Method LogTide\\\\WordPress\\\\Integration\\\\HttpApiIntegration\\:\\:onResponse\\(\\) has parameter \\$parsedArgs with no value type specified in iterable type array\\.$#"
-			count: 1
-			path: packages/logtide-wordpress/src/Integration/HttpApiIntegration.php
-
-		-
-			message: "#^Method LogTide\\\\WordPress\\\\Integration\\\\HttpApiIntegration\\:\\:onResponse\\(\\) has parameter \\$response with no value type specified in iterable type array\\.$#"
-			count: 1
-			path: packages/logtide-wordpress/src/Integration/HttpApiIntegration.php
-
-		-
-			message: "#^Method LogTide\\\\WordPress\\\\Integration\\\\HttpApiIntegration\\:\\:onResponse\\(\\) return type has no value type specified in iterable type array\\.$#"
-			count: 1
-			path: packages/logtide-wordpress/src/Integration/HttpApiIntegration.php
-
-		-
-			message: "#^Method LogTide\\\\WordPress\\\\LogtideWordPress\\:\\:init\\(\\) has parameter \\$config with no value type specified in iterable type array\\.$#"
-			count: 1
-			path: packages/logtide-wordpress/src/LogtideWordPress.php
 
 		-
 			message: "#^Method LogTide\\\\WordPress\\\\LogtideWordPress\\:\\:registerIntegrations\\(\\) has parameter \\$config with no value type specified in iterable type array\\.$#"
@@ -421,11 +466,6 @@ parameters:
 			path: packages/logtide/src/LogtideSdk.php
 
 		-
-			message: "#^Method LogTide\\\\Middleware\\\\Psr15Middleware\\:\\:__construct\\(\\) has parameter \\$skipPaths with no value type specified in iterable type array\\.$#"
-			count: 1
-			path: packages/logtide/src/Middleware/Psr15Middleware.php
-
-		-
 			message: "#^Method LogTide\\\\Options\\:\\:fromArray\\(\\) has parameter \\$config with no value type specified in iterable type array\\.$#"
 			count: 1
 			path: packages/logtide/src/Options.php
@@ -536,11 +576,6 @@ parameters:
 			path: packages/logtide/src/State/Scope.php
 
 		-
-			message: "#^Method LogTide\\\\Tracing\\\\Span\\:\\:addEvent\\(\\) has parameter \\$attributes with no value type specified in iterable type array\\.$#"
-			count: 1
-			path: packages/logtide/src/Tracing/Span.php
-
-		-
 			message: "#^Method LogTide\\\\Tracing\\\\Span\\:\\:getAttributes\\(\\) return type has no value type specified in iterable type array\\.$#"
 			count: 1
 			path: packages/logtide/src/Tracing/Span.php
@@ -587,21 +622,6 @@ parameters:
 
 		-
 			message: "#^Method LogTide\\\\Transport\\\\OtlpHttpTransport\\:\\:spanToOtlp\\(\\) return type has no value type specified in iterable type array\\.$#"
-			count: 1
-			path: packages/logtide/src/Transport/OtlpHttpTransport.php
-
-		-
-			message: "#^Method LogTide\\\\Transport\\\\OtlpHttpTransport\\:\\:toOtlpAttributes\\(\\) has parameter \\$attributes with no value type specified in iterable type array\\.$#"
-			count: 1
-			path: packages/logtide/src/Transport/OtlpHttpTransport.php
-
-		-
-			message: "#^Method LogTide\\\\Transport\\\\OtlpHttpTransport\\:\\:toOtlpAttributes\\(\\) return type has no value type specified in iterable type array\\.$#"
-			count: 1
-			path: packages/logtide/src/Transport/OtlpHttpTransport.php
-
-		-
-			message: "#^Method LogTide\\\\Transport\\\\OtlpHttpTransport\\:\\:toOtlpValue\\(\\) return type has no value type specified in iterable type array\\.$#"
 			count: 1
 			path: packages/logtide/src/Transport/OtlpHttpTransport.php
 

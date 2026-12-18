@@ -8,10 +8,12 @@ use LogTide\Symfony\EventSubscriber\ConsoleSubscriber;
 use LogTide\Symfony\EventSubscriber\RequestSubscriber;
 use LogTide\Symfony\Integration\DoctrineIntegration;
 use LogTide\Symfony\Integration\SymfonyIntegration;
+use LogTide\Symfony\Routing\RouteTemplateResolver;
 use LogTide\LogtideSdk;
 use LogTide\State\Hub;
 use LogTide\State\HubInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Extension\Extension;
 use Symfony\Component\DependencyInjection\Reference;
@@ -50,8 +52,13 @@ class LogtideExtension extends Extension
         $container->setAlias(Hub::class, HubInterface::class);
         $container->setAlias('logtide.hub', HubInterface::class)->setPublic(true);
 
+        // the router turns the matched route name into the path template spans are named after
+        $routeResolver = new Definition(RouteTemplateResolver::class);
+        $routeResolver->setArguments([new Reference('router', ContainerInterface::IGNORE_ON_INVALID_REFERENCE)]);
+        $container->setDefinition(RouteTemplateResolver::class, $routeResolver);
+
         $requestSubscriber = new Definition(RequestSubscriber::class);
-        $requestSubscriber->setArguments([new Reference(HubInterface::class)]);
+        $requestSubscriber->setArguments([new Reference(HubInterface::class), new Reference(RouteTemplateResolver::class)]);
         $requestSubscriber->addTag('kernel.event_subscriber');
         $container->setDefinition(RequestSubscriber::class, $requestSubscriber);
 

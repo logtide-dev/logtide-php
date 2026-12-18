@@ -49,8 +49,10 @@ use Slim\Factory\AppFactory;
 
 $app = AppFactory::create();
 
-// Add LogTide request tracing middleware
-$app->add(new LogtideMiddleware());
+// Add LogTide request tracing middleware. Pass the route resolver so the span can be named after the matched route
+// even though this middleware runs before Slim's routing middleware.
+$app->addRoutingMiddleware();
+$app->add(new LogtideMiddleware(routeResolver: $app->getRouteResolver()));
 
 // Add routes
 $app->get('/hello/{name}', function ($request, $response, $args) {
@@ -74,12 +76,12 @@ $app->run();
 The middleware runs on every request and:
 
 1. **Extracts** incoming `traceparent` header (or generates a new trace)
-2. **Creates a span** named after the request (e.g. `HTTP GET /hello/{name}`)
+2. **Creates a server span** named `{METHOD} {route pattern}` (e.g. `GET /hello/{name}`, mount prefixes included, regex constraints removed). Without a known route the name is just the method; the path is in `http.target`. A valid incoming `traceparent` becomes the parent and its sampled flag is followed
 3. **Records breadcrumbs** for request and response
 4. **Calls** the next middleware/handler
 5. **Finishes the span** with `ok` or `error` based on response status
-6. **Injects `traceparent`** into the response headers
-7. **Captures errors** for 5xx responses with full context
+6. **Injects `traceparent`** into the response headers (the server span's id and sampled flag)
+7. **Captures errors** for 5xx responses with full context; an exception that escapes is recorded on the span (`exception` event, status error)
 
 ---
 
@@ -92,6 +94,12 @@ $middleware = new LogtideMiddleware(
     skipPaths: ['/health', '/healthz', '/metrics'],
 );
 ```
+
+### Route resolver
+
+`new LogtideMiddleware(routeResolver: $app->getRouteResolver())`. When Slim's routing middleware already ran before
+this one, the route is read from the request and the resolver is not needed. For any other PSR-15 stack use
+`LogTide\Middleware\Psr15Middleware`, which takes a callable `fn(ServerRequestInterface $r): ?string` returning the route template.
 
 ### Error Middleware
 

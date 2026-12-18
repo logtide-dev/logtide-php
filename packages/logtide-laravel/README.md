@@ -66,7 +66,7 @@ return [
     'environment' => env('LOGTIDE_ENVIRONMENT', env('APP_ENV', 'production')),
     'release' => env('LOGTIDE_RELEASE'),
     'batch_size' => (int) env('LOGTIDE_BATCH_SIZE', 100),
-    'flush_interval' => (int) env('LOGTIDE_FLUSH_INTERVAL', 5000),
+    'flush_interval' => (int) env('LOGTIDE_FLUSH_INTERVAL', 5000), // ms; checked when data is added and between queue jobs, no background timer
     'max_buffer_size' => (int) env('LOGTIDE_MAX_BUFFER_SIZE', 10000),
     'max_retries' => (int) env('LOGTIDE_MAX_RETRIES', 3),
     'traces_sample_rate' => (float) env('LOGTIDE_TRACES_SAMPLE_RATE', 1.0),
@@ -77,6 +77,11 @@ return [
         'cache' => true,
         'queue' => true,
         'http_client' => true,
+    ],
+    'tracing' => [
+        'db_queries' => true,    // every query becomes a CLIENT span (query text only, never bindings)
+        'queue' => true,         // every queue job becomes a CONSUMER span, independent of breadcrumbs.queue
+        'queue_context' => true, // jobs continue the trace of the request that dispatched them
     ],
     'skip_paths' => ['/health', '/healthz'],
 ];
@@ -117,6 +122,24 @@ use LogTide\Laravel\LogtideFacade as Logtide;
 Logtide::info('User logged in', ['user_id' => 123]);
 Logtide::captureException($exception);
 ```
+
+---
+
+## Tracing
+
+- **Requests** are SERVER spans named `{METHOD} {route uri}`, for example `GET /api/v1/users/{id}` (group prefixes included, never the
+  raw path; a request that matched no route is just `GET`). The path stays in `http.target`. The span is parented to an incoming
+  `traceparent`, follows its sampled flag, and the response carries a `traceparent` with the span's own id. Server errors record
+  the exception on the span.
+- **Queries** become CLIENT spans of the active span with `db.system` and `db.query.text` (placeholders, no bindings) when the
+  trace is sampled. Turn them off with `tracing.db_queries` or `LOGTIDE_TRACE_DB_QUERIES=false`.
+- **Queue jobs** (`tracing.queue`, on by default, independent of `breadcrumbs.queue`) are CONSUMER spans (`queue.process {job}`) with `messaging.system` and `messaging.destination.name`. Every job
+  gets its own trace, also in a long running worker. A job dispatched while a span was active carries its trace context in the
+  payload (`logtide` key, added through `Queue::createPayloadUsing`) and continues that trace; turn that off with
+  `tracing.queue_context`. Failed attempts, retried ones too, end their span with the exception.
+- **OpenTelemetry**: call `\LogTide\configureOpenTelemetry([...])` in a service provider and the middleware uses the active
+  OpenTelemetry span instead of starting its own. The package's own `init()` from `config/logtide.php` still has to run, the
+  preset does not replace it.
 
 ---
 

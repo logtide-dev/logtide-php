@@ -4,141 +4,65 @@ declare(strict_types=1);
 
 namespace LogTide\Slim;
 
-use LogTide\Breadcrumb\Breadcrumb;
-use LogTide\Enum\BreadcrumbType;
-use LogTide\Enum\LogLevel;
-use LogTide\Enum\SpanKind;
-use LogTide\Enum\SpanStatus;
-use LogTide\LogtideSdk;
-use LogTide\Tracing\PropagationContext;
-use Psr\Http\Message\ResponseInterface;
+use LogTide\Middleware\Psr15Middleware;
 use Psr\Http\Message\ServerRequestInterface;
-use Psr\Http\Server\MiddlewareInterface;
-use Psr\Http\Server\RequestHandlerInterface;
+use Slim\Interfaces\RouteInterface;
+use Slim\Interfaces\RouteResolverInterface;
 use Slim\Routing\RoutingResults;
 
-class LogtideMiddleware implements MiddlewareInterface
+/**
+ * Traces every request as a server span named `{METHOD} {route pattern}`, mount prefixes included.
+ *
+ * The route is read from the request when the routing middleware ran before this one. When this
+ * middleware is outermost (the usual `$app->add()` order) pass `$app->getRouteResolver()` and the
+ * route is resolved here.
+ */
+class LogtideMiddleware extends Psr15Middleware
 {
-    /** @var string[] */
-    private array $skipPaths;
-
     /**
      * @param string[] $skipPaths
      */
+    private readonly ?RouteResolverInterface $resolver;
+
     public function __construct(
         array $skipPaths = ['/health', '/healthz'],
+        ?RouteResolverInterface $routeResolver = null,
     ) {
-        $this->skipPaths = $skipPaths;
+        parent::__construct($skipPaths);
+        $this->resolver = $routeResolver;
     }
 
-    public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
+    protected function resolveRoute(ServerRequestInterface $request): ?string
     {
-        $path = $request->getUri()->getPath();
-        foreach ($this->skipPaths as $skip) {
-            if (str_starts_with($path, $skip)) {
-                return $handler->handle($request);
+        try {
+            $route = $request->getAttribute('route');
+            if (!$route instanceof RouteInterface && $this->resolver !== null) {
+                $results = $request->getAttribute('routingResults');
+                if (!$results instanceof RoutingResults) {
+                    $results = $this->resolver->computeRoutingResults(
+                        $request->getUri()->getPath(),
+                        $request->getMethod(),
+                    );
+                }
+                $identifier = $results->getRouteIdentifier();
+                if ($results->getRouteStatus() === RoutingResults::FOUND && $identifier !== null) {
+                    $route = $this->resolver->resolveRoute($identifier);
+                }
             }
+
+            if (!$route instanceof RouteInterface) {
+                return null;
+            }
+
+            return self::stripConstraints($route->getPattern());
+        } catch (\Throwable) {
+            return null;
         }
-
-        $hub = LogtideSdk::getCurrentHub();
-
-        return $hub->withScope(function () use ($request, $handler, $hub) {
-            $scope = $hub->getScope();
-
-            $traceparent = $request->getHeaderLine('traceparent');
-            if (!empty($traceparent)) {
-                $context = PropagationContext::fromTraceparent($traceparent);
-                if ($context !== null) {
-                    $scope->setPropagationContext($context);
-                }
-            }
-
-            $method = $request->getMethod();
-            $path = $request->getUri()->getPath();
-            $routePattern = $this->resolveRoutePattern($request);
-            $operationName = $routePattern !== null
-                ? "HTTP {$method} {$routePattern}"
-                : "HTTP {$method} {$path}";
-            $startTime = microtime(true);
-
-            $span = $hub->startSpan($operationName, [
-                'kind' => SpanKind::SERVER,
-            ]);
-
-            $attributes = [
-                'http.method' => $method,
-                'http.url' => (string) $request->getUri(),
-                'http.target' => $path,
-            ];
-
-            if ($routePattern !== null) {
-                $attributes['http.route'] = $routePattern;
-            }
-
-            $span?->setAttributes($attributes);
-
-            $hub->addBreadcrumb(new Breadcrumb(
-                BreadcrumbType::HTTP,
-                "{$method} {$path}",
-                category: 'http.request',
-            ));
-
-            try {
-                $response = $handler->handle($request);
-
-                $statusCode = $response->getStatusCode();
-                $duration = (microtime(true) - $startTime) * 1000;
-
-                $span?->setAttribute('http.status_code', $statusCode);
-
-                if ($statusCode >= 500) {
-                    $span?->setStatus(SpanStatus::ERROR);
-                    $hub->captureLog(LogLevel::ERROR, "HTTP {$statusCode} {$method} {$path}", [
-                        'http.status_code' => $statusCode,
-                        'http.duration_ms' => round($duration, 2),
-                    ]);
-                } else {
-                    $span?->setStatus(SpanStatus::OK);
-                }
-
-                if ($span !== null) {
-                    $hub->finishSpan($span);
-                }
-
-                $hub->addBreadcrumb(new Breadcrumb(
-                    BreadcrumbType::HTTP,
-                    "Response {$statusCode}",
-                    category: 'http.response',
-                    data: [
-                        'status_code' => $statusCode,
-                        'duration_ms' => round($duration, 2),
-                    ],
-                ));
-
-                $traceparentHeader = $scope->getPropagationContext()->toTraceparent();
-                return $response->withHeader('traceparent', $traceparentHeader);
-            } catch (\Throwable $e) {
-                $span?->setStatus(SpanStatus::ERROR, $e->getMessage());
-                if ($span !== null) {
-                    $hub->finishSpan($span);
-                }
-
-                $hub->captureException($e);
-                throw $e;
-            }
-        });
     }
 
-    private function resolveRoutePattern(ServerRequestInterface $request): ?string
+    /** `/users/{id:[0-9]+}` becomes `/users/{id}`: the regex is not part of the name. */
+    private static function stripConstraints(string $pattern): string
     {
-        $routingResults = $request->getAttribute('routingResults');
-        if ($routingResults instanceof RoutingResults) {
-            $uri = $routingResults->getUri();
-            if (!empty($uri)) {
-                return $uri;
-            }
-        }
-
-        return null;
+        return (string) preg_replace('/\{([A-Za-z_][A-Za-z0-9_]*):(?:[^{}]|\{[^{}]*\})*\}/', '{$1}', $pattern);
     }
 }

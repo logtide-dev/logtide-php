@@ -87,6 +87,10 @@ Hooks into PHP's `set_error_handler` to capture warnings, notices, and fatal err
 
 Monitors `$wpdb` queries and records them as breadcrumbs. Highlights slow queries (configurable threshold, default 100ms).
 
+When `SAVEQUERIES` is on, every query is also a CLIENT span of the request span, with `db.system` and `db.query.text`. WordPress
+puts the values into the SQL, so strings and numbers are replaced with `?` before anything leaves the site. Set
+`'db_spans' => false` to turn the spans off.
+
 ```php
 LogtideWordPress::init([
     'dsn' => '...',
@@ -97,7 +101,15 @@ LogtideWordPress::init([
 
 ### HttpApiIntegration
 
-Records WordPress HTTP API calls (`wp_remote_get`, `wp_remote_post`, etc.) as breadcrumbs with URL, method, and response status.
+Records WordPress HTTP API calls (`wp_remote_get`, `wp_remote_post`, etc.) as breadcrumbs with URL, method, and response status,
+and as CLIENT spans. The request carries a `traceparent` (and `tracestate`) with the span's id, so the other service continues
+the trace. Failed and non blocking requests end their span too, and parallel requests to the same URL are told apart.
+
+### Request span
+
+Every web request is a SERVER span named after the method (WordPress has no route template), parented to an incoming
+`traceparent`, finished at `shutdown` with the response status; a fatal error is recorded as its exception. Turn it off with
+`'trace_requests' => false`.
 
 ---
 

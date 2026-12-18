@@ -31,7 +31,11 @@
     "php-stubs/wordpress-stubs": "^6.9",
     "illuminate/support": "^10.0 || ^11.0 || ^12.0",
     "illuminate/http": "^10.0 || ^11.0 || ^12.0",
-    "illuminate/contracts": "^10.0 || ^11.0 || ^12.0"
+    "illuminate/contracts": "^10.0 || ^11.0 || ^12.0",
+    "open-telemetry/api": "^1.13",
+    "open-telemetry/sdk": "^1.19",
+    "open-telemetry/exporter-otlp": "^1.7",
+    "symfony/routing": "^6.4 || ^7.0"
   },
   "repositories": [
     {
@@ -74,6 +78,11 @@
       "LogTide\\Symfony\\Tests\\": "packages/logtide-symfony/tests/",
       "LogTide\\Slim\\Tests\\": "packages/logtide-slim/tests/",
       "LogTide\\WordPress\\Tests\\": "packages/logtide-wordpress/tests/"
+    }
+  },
+  "config": {
+    "allow-plugins": {
+      "php-http/discovery": true
     }
   },
   "scripts": {
