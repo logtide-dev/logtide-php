@@ -35,7 +35,9 @@
     "open-telemetry/api": "^1.13",
     "open-telemetry/sdk": "^1.19",
     "open-telemetry/exporter-otlp": "^1.7",
-    "symfony/routing": "^6.4 || ^7.0"
+    "symfony/routing": "^6.4 || ^7.0",
+    "anthropic-ai/sdk": "^1.23",
+    "openai-php/client": "^0.22.0"
   },
   "repositories": [
     {
