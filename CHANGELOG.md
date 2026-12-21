@@ -15,6 +15,7 @@ AI calls release. Calls to language models can be recorded as spans, so LogTide 
 - `\LogTide\wrapAnthropic()` for anthropic-ai/sdk: messages and beta messages, streams, tool runners and message threads.
 - `\LogTide\startAiCall()` to record a call to any other provider, or a tool your code runs for the model.
 - `\LogTide\withConversation()` to put a conversation id on every call made inside it.
+- The wrapped Anthropic client has its own OpenTelemetry spans turned off, so a call is counted once. `keep_client_telemetry` keeps them.
 - Prompts and answers are not recorded unless you pass `capture_content`. Files and images are replaced by their type and size.
 
 Both clients are optional and are never loaded by the SDK itself. See the [core package README](packages/logtide/README.md#ai-calls).
