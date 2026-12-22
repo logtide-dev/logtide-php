@@ -101,6 +101,9 @@ class ConsoleSubscriber implements EventSubscriberInterface
         $scope->setPropagationContext(PropagationContext::create());
 
         try {
+            if (!method_exists($event, 'getEnvelope')) {
+                return;
+            }
             $name = $event->getEnvelope()->getMessage()::class;
             $this->messageSpan = $this->hub->startSpan("messenger.consume {$name}", [
                 'kind' => SpanKind::CONSUMER,
