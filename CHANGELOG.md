@@ -27,6 +27,9 @@ Both clients are optional and are never loaded by the SDK itself. See the [core 
 - With the cURL client a refused or failed request (400, 401, 503, ...) was counted as delivered.
 - One value that cannot be written as JSON failed its whole batch for ever. It is replaced, or its entry alone is dropped.
 - A full buffer dropped the newest entry, and dropped spans were not counted.
+- At the end of a web request logs and spans share one limit of 5 seconds.
+- A custom HTTP client that throws on a refusal is judged by the status the exception carries.
+- Laravel and Symfony expose `max_buffer_bytes`, `max_batch_bytes` and `flush_timeout`.
 
 ### Changed
 
