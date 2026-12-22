@@ -44,6 +44,11 @@ class QueueIntegration
     /** the span of a job that threw, whose scope stays open until Laravel says whether it failed for good */
     private ?Span $failedSpan = null;
 
+    private bool $failedScopeOpen = false;
+
+    /** @var WeakMap<object, true> the jobs that have a scope of their own open */
+    private WeakMap $jobScopes;
+
     public function __construct(
         private readonly HubInterface $hub,
         private readonly bool $propagateContext = true,
@@ -51,6 +56,7 @@ class QueueIntegration
         private readonly bool $tracing = true,
     ) {
         $this->jobSpans = new WeakMap();
+        $this->jobScopes = new WeakMap();
     }
 
     public function register(): void
@@ -60,6 +66,7 @@ class QueueIntegration
         Event::listen(JobProcessing::class, function (JobProcessing $event): void {
             $this->closeFailedScope();
             $jobName = $event->job->resolveName();
+            $this->openJobScope($event->job);
 
             if ($this->breadcrumbs) {
                 $this->hub->addBreadcrumb(new Breadcrumb(
@@ -96,11 +103,13 @@ class QueueIntegration
             }
 
             $this->finishJobSpan($event->job, null);
+            $this->closeJobScope($event->job);
         });
 
         // fires for every failed attempt, also the ones that will be retried
         Event::listen(JobExceptionOccurred::class, function (JobExceptionOccurred $event): void {
-            $this->finishJobSpan($event->job, $event->exception, keepScope: true);
+            $this->finishJobSpan($event->job, $event->exception);
+            $this->keepScopeOfFailed($event->job);
         });
 
         // the worker is about to look for the next job: a retried failure is over
@@ -133,7 +142,8 @@ class QueueIntegration
                 ));
             }
 
-            $this->finishJobSpan($event->job, $event->exception, keepScope: true);
+            $this->finishJobSpan($event->job, $event->exception);
+            $this->keepScopeOfFailed($event->job);
 
             // report it inside the job's trace
             if ($this->failedSpan !== null) {
@@ -144,13 +154,42 @@ class QueueIntegration
         });
     }
 
+    /**
+     * A worker handles many jobs in one process: each gets a scope of its own, with or without
+     * spans, so that no tag, user, breadcrumb or trace of one reaches the next.
+     */
+    private function openJobScope(Job $job): void
+    {
+        try {
+            $scope = $this->hub->pushScope();
+            $scope->setPropagationContext($this->contextFromPayload($job) ?? PropagationContext::create());
+            $scope->setSpan(null);
+            $this->jobScopes[$job] = true;
+        } catch (\Throwable) {
+            // telemetry must never break a job
+        }
+    }
+
+    private function closeJobScope(Job $job): void
+    {
+        if (isset($this->jobScopes[$job])) {
+            unset($this->jobScopes[$job]);
+            $this->hub->popScope();
+        }
+    }
+
+    /** The scope of a job that threw stays until Laravel has said whether it failed for good. */
+    private function keepScopeOfFailed(Job $job): void
+    {
+        if (isset($this->jobScopes[$job])) {
+            unset($this->jobScopes[$job]);
+            $this->failedScopeOpen = true;
+        }
+    }
+
     private function startJobSpan(Job $job, string $connectionName, string $jobName): void
     {
         try {
-            // a worker handles many jobs in one process: each one gets its own scope and trace
-            $scope = $this->hub->pushScope();
-            $scope->setPropagationContext($this->contextFromPayload($job) ?? PropagationContext::create());
-
             $queue = $job->getQueue();
             $attributes = [
                 'messaging.system' => (string) config("queue.connections.{$connectionName}.driver", $connectionName),
@@ -172,15 +211,13 @@ class QueueIntegration
 
             if ($span !== null) {
                 $this->jobSpans[$job] = $span;
-            } else {
-                $this->hub->popScope();
             }
         } catch (\Throwable) {
             // tracing must never break a job
         }
     }
 
-    private function finishJobSpan(Job $job, ?\Throwable $exception, bool $keepScope = false): void
+    private function finishJobSpan(Job $job, ?\Throwable $exception): void
     {
         if (!isset($this->jobSpans[$job])) {
             return;
@@ -197,13 +234,9 @@ class QueueIntegration
                 $span->setStatus(SpanStatus::OK);
             }
             $this->hub->finishSpan($span);
-            $this->failedSpan = $keepScope ? $span : null;
+            $this->failedSpan = $exception !== null ? $span : null;
         } catch (\Throwable) {
             // tracing must never break a job
-        } finally {
-            if (!$keepScope) {
-                $this->hub->popScope();
-            }
         }
     }
 
@@ -216,8 +249,9 @@ class QueueIntegration
 
     private function closeFailedScope(): void
     {
-        if ($this->failedSpan !== null) {
-            $this->failedSpan = null;
+        $this->failedSpan = null;
+        if ($this->failedScopeOpen) {
+            $this->failedScopeOpen = false;
             $this->hub->popScope();
         }
     }
