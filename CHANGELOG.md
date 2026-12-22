@@ -31,7 +31,7 @@ Both clients are optional and are never loaded by the SDK itself. See the [core 
 - At the end of a web request logs and spans share one limit of 5 seconds.
 - Logs outside a span carried one trace id for the whole process and a span id that was never sent, and root spans of one process shared that trace. A log outside a span now carries neither, and every root span starts its own trace.
 - In long running workers, scope data could pass from one job, message, request or coroutine to the next.
-- Stack frames go from the outermost, exceptions say `language: php`, and an exception passed in metadata is written out instead of `{}`.
+- Stack frames go innermost first, as before, and at most 100 of them, the throwing line first when it is in the same file as the call. An entry trimmed for size loses its outermost frames and keeps its exception. Exceptions say `language: php`, and an exception passed in metadata is written out instead of `{}`.
 - Dates are ISO 8601 strings, integers beyond 2^53 strings, binary data and functions are described, a self reference is `[circular]`.
 - The host name is sent as the `hostname` field of a log and as `host.name` of spans (new `hostname` option), and `Client::getMetrics()` gives the delivery counters.
 - A custom HTTP client that throws on a refusal is judged by the status the exception carries.
