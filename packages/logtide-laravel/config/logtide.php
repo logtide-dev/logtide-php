@@ -15,9 +15,9 @@ return [
 
     'flush_interval' => (int) env('LOGTIDE_FLUSH_INTERVAL', 5000),
 
-    'max_buffer_size' => (int) env('LOGTIDE_MAX_BUFFER_SIZE', 10000),
+    'max_buffer_size' => (int) env('LOGTIDE_MAX_BUFFER_SIZE', 20000),
 
-    'max_retries' => (int) env('LOGTIDE_MAX_RETRIES', 3),
+    'max_retries' => (int) env('LOGTIDE_MAX_RETRIES', 30),
 
     'traces_sample_rate' => (float) env('LOGTIDE_TRACES_SAMPLE_RATE', 1.0),
 

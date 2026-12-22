@@ -21,8 +21,8 @@ final class ConfigurationTest extends TestCase
         $this->assertNull($config['release']);
         $this->assertSame(100, $config['batch_size']);
         $this->assertSame(5000, $config['flush_interval']);
-        $this->assertSame(10000, $config['max_buffer_size']);
-        $this->assertSame(3, $config['max_retries']);
+        $this->assertSame(20000, $config['max_buffer_size']);
+        $this->assertSame(30, $config['max_retries']);
         $this->assertSame(1.0, $config['traces_sample_rate']);
         $this->assertFalse($config['debug']);
         $this->assertFalse($config['send_default_pii']);
