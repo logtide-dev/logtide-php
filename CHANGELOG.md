@@ -20,6 +20,19 @@ AI calls release. Calls to language models can be recorded as spans, so LogTide 
 
 Both clients are optional and are never loaded by the SDK itself. See the [core package README](packages/logtide/README.md#ai-calls).
 
+### Fixed
+
+- After a server outage everything buffered was sent in one request, which the server refuses past 1000 entries, so it was never delivered. Requests now hold at most 1000 entries and `max_batch_bytes`.
+- A log call could sleep for seconds between retries inside the application's request. It never does now.
+- With the cURL client a refused or failed request (400, 401, 503, ...) was counted as delivered.
+- One value that cannot be written as JSON failed its whole batch for ever. It is replaced, or its entry alone is dropped.
+- A full buffer dropped the newest entry, and dropped spans were not counted.
+
+### Changed
+
+- Defaults: `max_buffer_size` 20000 (was 10000), `max_retries` 30 (was 3), `circuit_breaker_reset_ms` 10000 (was 30000), `http_timeout` 5 s (was 30), `http_connect_timeout` 2 s (was 10). A batch that uses up its retries is dropped.
+- New options: `max_buffer_bytes`, `max_batch_bytes`, `flush_timeout`. See [delivery and outages](packages/logtide/README.md#delivery-and-outages).
+
 ## [0.9.1] - 2026-12-18
 
 ### Fixed
