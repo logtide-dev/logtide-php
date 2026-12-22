@@ -9,6 +9,7 @@ use Illuminate\Support\ServiceProvider;
 use LogTide\Laravel\Integration\CacheBreadcrumbIntegration;
 use LogTide\Laravel\Integration\QueryBreadcrumbIntegration;
 use LogTide\Laravel\Integration\QuerySpanIntegration;
+use LogTide\Laravel\Integration\OctaneIntegration;
 use LogTide\Laravel\Integration\QueueIntegration;
 use LogTide\LogtideSdk;
 use LogTide\State\HubInterface;
@@ -31,11 +32,12 @@ class LogtideServiceProvider extends ServiceProvider
         $this->app->singleton(HubInterface::class, function (): HubInterface {
             $config = $this->app['config']->get('logtide', []);
 
-            return LogtideSdk::init([
+            return LogtideSdk::init(array_filter([
                 'dsn' => $config['dsn'] ?? null,
                 'service' => $config['service'] ?? 'laravel',
                 'environment' => $config['environment'] ?? 'production',
                 'release' => $config['release'] ?? null,
+                'hostname' => $config['hostname'] ?? null,
                 'batch_size' => $config['batch_size'] ?? 100,
                 'flush_interval' => $config['flush_interval'] ?? 5000,
                 'max_buffer_size' => $config['max_buffer_size'] ?? 20000,
@@ -46,7 +48,7 @@ class LogtideServiceProvider extends ServiceProvider
                 'traces_sample_rate' => $config['traces_sample_rate'] ?? 1.0,
                 'debug' => $config['debug'] ?? false,
                 'send_default_pii' => $config['send_default_pii'] ?? false,
-            ]);
+            ], static fn (mixed $value): bool => $value !== null));
         });
     }
 
@@ -67,6 +69,10 @@ class LogtideServiceProvider extends ServiceProvider
 
         if ($config['cache'] ?? true) {
             $this->app->make(CacheBreadcrumbIntegration::class)->register();
+        }
+
+        if (class_exists(\Laravel\Octane\Events\RequestReceived::class)) {
+            (new OctaneIntegration($this->app->make(HubInterface::class)))->register();
         }
 
         $tracing = $this->app['config']->get('logtide.tracing', []);

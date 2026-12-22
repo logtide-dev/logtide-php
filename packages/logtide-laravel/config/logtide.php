@@ -11,6 +11,9 @@ return [
 
     'release' => env('LOGTIDE_RELEASE'),
 
+    // null: the machine's name; an empty string sends none
+    'hostname' => env('LOGTIDE_HOSTNAME'),
+
     'batch_size' => (int) env('LOGTIDE_BATCH_SIZE', 100),
 
     'flush_interval' => (int) env('LOGTIDE_FLUSH_INTERVAL', 5000),
