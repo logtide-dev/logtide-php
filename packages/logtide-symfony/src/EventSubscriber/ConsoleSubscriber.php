@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace LogTide\Symfony\EventSubscriber;
 
 use LogTide\Breadcrumb\Breadcrumb;
+use LogTide\Enum\SpanKind;
 use LogTide\Enum\BreadcrumbType;
 use LogTide\Enum\LogLevel;
 use LogTide\Enum\SpanStatus;
@@ -22,6 +23,10 @@ class ConsoleSubscriber implements EventSubscriberInterface
 {
     private ?Span $currentSpan = null;
 
+    private ?Span $messageSpan = null;
+
+    private bool $messageScopeOpen = false;
+
     public function __construct(
         private HubInterface $hub,
     ) {
@@ -35,6 +40,9 @@ class ConsoleSubscriber implements EventSubscriberInterface
             ConsoleEvents::ERROR => ['onConsoleError', 0],
             // by name: symfony/messenger is optional. Fired on every iteration of `messenger:consume`, idle ones too.
             'Symfony\Component\Messenger\Event\WorkerRunningEvent' => ['onWorkerRunning', 0],
+            'Symfony\Component\Messenger\Event\WorkerMessageReceivedEvent' => ['onMessageReceived', 128],
+            'Symfony\Component\Messenger\Event\WorkerMessageHandledEvent' => ['onMessageHandled', -128],
+            'Symfony\Component\Messenger\Event\WorkerMessageFailedEvent' => ['onMessageFailed', -128],
         ];
     }
 
@@ -81,6 +89,55 @@ class ConsoleSubscriber implements EventSubscriberInterface
         }
 
         $this->hub->popScope();
+    }
+
+    /** A worker handles message after message: each gets a scope and a trace of its own. */
+    public function onMessageReceived(object $event): void
+    {
+        $this->finishMessage(null);
+        $scope = $this->hub->pushScope();
+        $this->messageScopeOpen = true;
+        $scope->setSpan(null);
+        $scope->setPropagationContext(PropagationContext::create());
+
+        try {
+            if (!method_exists($event, 'getEnvelope')) {
+                return;
+            }
+            $name = $event->getEnvelope()->getMessage()::class;
+            $this->messageSpan = $this->hub->startSpan("messenger.consume {$name}", [
+                'kind' => SpanKind::CONSUMER,
+                'attributes' => ['messaging.operation.type' => 'process'],
+            ]);
+        } catch (\Throwable) {
+            // telemetry must never break a worker
+        }
+    }
+
+    public function onMessageHandled(object $event): void
+    {
+        $this->finishMessage(null);
+    }
+
+    public function onMessageFailed(object $event): void
+    {
+        $this->finishMessage(method_exists($event, 'getThrowable') ? $event->getThrowable() : new \RuntimeException('failed'));
+    }
+
+    private function finishMessage(?\Throwable $error): void
+    {
+        if ($this->messageSpan !== null) {
+            if ($error !== null) {
+                $this->messageSpan->recordException($error);
+            }
+            $this->messageSpan->setStatus($error === null ? SpanStatus::OK : SpanStatus::ERROR, $error?->getMessage());
+            $this->hub->finishSpan($this->messageSpan);
+            $this->messageSpan = null;
+        }
+        if ($this->messageScopeOpen) {
+            $this->messageScopeOpen = false;
+            $this->hub->popScope();
+        }
     }
 
     /** Sends what is due by `flush_interval` between messages of a Messenger worker. */

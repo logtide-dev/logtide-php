@@ -4,12 +4,25 @@ declare(strict_types=1);
 
 namespace LogTide\HttpClient;
 
-final class CurlHttpClient implements HttpClientInterface
+final class CurlHttpClient implements HttpClientInterface, TimeLimitInterface
 {
+    private ?float $limit = null;
+
     public function __construct(
         private readonly float $timeout = 30.0,
         private readonly float $connectTimeout = 10.0,
     ) {
+    }
+
+    public function limitTo(?float $seconds): void
+    {
+        $this->limit = $seconds;
+    }
+
+    /** 0 would mean no timeout at all. */
+    private function milliseconds(float $configured): int
+    {
+        return max(1, (int) (min($configured, $this->limit ?? $configured) * 1000));
     }
 
     public function post(string $url, array $headers, string $body): HttpResponse
@@ -31,8 +44,10 @@ final class CurlHttpClient implements HttpClientInterface
             CURLOPT_POSTFIELDS => $body,
             CURLOPT_HTTPHEADER => $headerLines,
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => (int) $this->timeout,
-            CURLOPT_CONNECTTIMEOUT => (int) $this->connectTimeout,
+            CURLOPT_TIMEOUT_MS => $this->milliseconds($this->timeout),
+            CURLOPT_CONNECTTIMEOUT_MS => $this->milliseconds($this->connectTimeout),
+            // timeouts under a second need this where libcurl uses signals
+            CURLOPT_NOSIGNAL => true,
             CURLOPT_ENCODING => 'gzip',
             CURLOPT_HEADERFUNCTION => function ($curl, $header) use (&$responseHeaders) {
                 $parts = explode(':', $header, 2);
@@ -46,7 +61,6 @@ final class CurlHttpClient implements HttpClientInterface
         $responseBody = curl_exec($ch);
         $statusCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $error = curl_error($ch);
-        curl_close($ch);
 
         if ($responseBody === false) {
             throw new \RuntimeException("cURL request failed: {$error}");

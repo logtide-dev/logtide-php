@@ -114,6 +114,10 @@ class LogtideWordPress
 
         // after the query spans (priority 1) and before the flush (priority 10)
         add_action('shutdown', static function () use ($hub): void {
+            // from here on logs and spans share one time limit
+            if ($hub instanceof \LogTide\State\Hub) {
+                $hub->beginShutdown();
+            }
             self::finishRequestSpan($hub);
         }, 5);
 

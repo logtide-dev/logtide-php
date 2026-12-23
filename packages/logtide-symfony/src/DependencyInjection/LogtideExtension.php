@@ -33,6 +33,9 @@ class LogtideExtension extends Extension
         $container->setParameter('logtide.flush_interval', $config['flush_interval']);
         $container->setParameter('logtide.max_buffer_size', $config['max_buffer_size']);
         $container->setParameter('logtide.max_retries', $config['max_retries']);
+        $container->setParameter('logtide.max_buffer_bytes', $config['max_buffer_bytes']);
+        $container->setParameter('logtide.max_batch_bytes', $config['max_batch_bytes']);
+        $container->setParameter('logtide.flush_timeout', $config['flush_timeout']);
         $container->setParameter('logtide.traces_sample_rate', $config['traces_sample_rate']);
         $container->setParameter('logtide.debug', $config['debug']);
         $container->setParameter('logtide.send_default_pii', $config['send_default_pii']);

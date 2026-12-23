@@ -5,6 +5,43 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-12-23
+
+AI calls release. Calls to language models can be recorded as spans, so LogTide shows them as conversations with tokens and cost. The `logtide/logtide-*` packages require `logtide/logtide` `^0.10`.
+
+### Added
+
+- `\LogTide\wrapOpenAI()` for openai-php/client (the community maintained client, there is no official OpenAI one for PHP): chat completions, responses and embeddings, streamed or not.
+- `\LogTide\wrapAnthropic()` for anthropic-ai/sdk: messages and beta messages, streams, tool runners and message threads.
+- `\LogTide\startAiCall()` to record a call to any other provider, or a tool your code runs for the model.
+- `\LogTide\withConversation()` to put a conversation id on every call made inside it.
+- The wrapped Anthropic client has its own OpenTelemetry spans turned off, so a call is counted once. `keep_client_telemetry` keeps them.
+- Prompts and answers are not recorded unless you pass `capture_content`. Files and images are replaced by their type and size.
+
+Both clients are optional and are never loaded by the SDK itself. See the [core package README](packages/logtide/README.md#ai-calls).
+
+### Fixed
+
+- After a server outage everything buffered was sent in one request, which the server refuses past 1000 entries, so it was never delivered. Requests now hold at most 1000 entries and `max_batch_bytes`.
+- A log call could sleep for seconds between retries inside the application's request. It never does now.
+- With the cURL client a refused or failed request (400, 401, 503, ...) was counted as delivered.
+- One value that cannot be written as JSON failed its whole batch for ever. It is replaced, or its entry alone is dropped.
+- A full buffer dropped the newest entry, and dropped spans were not counted.
+- A server that refuses everything no longer costs a full round of splitting for every batch: after two batches refused in full the next ones are sent once, until one is accepted.
+- At the end of a web request logs and spans share one limit of 5 seconds.
+- Logs outside a span carried one trace id for the whole process and a span id that was never sent, and root spans of one process shared that trace. A log outside a span now carries neither, and every root span starts its own trace.
+- In long running workers, scope data could pass from one job, message, request or coroutine to the next.
+- Stack frames go innermost first, as before, and at most 100 of them, the throwing line first when it is in the same file as the call. An entry trimmed for size loses its outermost frames and keeps its exception. Exceptions say `language: php`, and an exception passed in metadata is written out instead of `{}`.
+- Dates are ISO 8601 strings, integers beyond 2^53 strings, binary data and functions are described, a self reference is `[circular]`.
+- The host name is sent as the `hostname` field of a log and as `host.name` of spans (new `hostname` option), and `Client::getMetrics()` gives the delivery counters.
+- A custom HTTP client that throws on a refusal is judged by the status the exception carries.
+- Laravel and Symfony expose `max_buffer_bytes`, `max_batch_bytes` and `flush_timeout`.
+
+### Changed
+
+- Defaults: `max_buffer_size` 20000 (was 10000), `max_retries` 30 (was 3), `circuit_breaker_reset_ms` 10000 (was 30000), `http_timeout` 5 s (was 30), `http_connect_timeout` 2 s (was 10). A batch that uses up its retries is dropped.
+- New options: `max_buffer_bytes`, `max_batch_bytes`, `flush_timeout`. See [delivery and outages](packages/logtide/README.md#delivery-and-outages).
+
 ## [0.9.1] - 2026-12-18
 
 ### Fixed

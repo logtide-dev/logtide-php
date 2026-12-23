@@ -6,12 +6,16 @@ namespace LogTide\Transport;
 
 use LogTide\Event;
 use LogTide\HttpClient\HttpClientInterface;
+use LogTide\HttpClient\TimeLimitInterface;
 use LogTide\Options;
 use LogTide\Tracing\Span;
+use LogTide\Util\Json;
 use LogTide\Version;
 
-final class OtlpHttpTransport implements TransportInterface
+final class OtlpHttpTransport implements TransportInterface, TimeLimitInterface
 {
+    use PostsToServer;
+
     public function __construct(
         private readonly string $apiUrl,
         private readonly string $apiKey,
@@ -33,14 +37,30 @@ final class OtlpHttpTransport implements TransportInterface
 
         $payload = $this->buildOtlpPayload($spans);
 
-        $this->httpClient->post(
+        $this->post(
             "{$this->apiUrl}/v1/otlp/traces",
             [
                 'Content-Type' => 'application/json',
                 'X-API-Key' => $this->apiKey,
             ],
-            json_encode($payload, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE),
+            json_encode($payload, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR),
         );
+    }
+
+    /**
+     * Bytes the span takes in a request, null when it cannot be written.
+     *
+     * @internal
+     */
+    public static function sizeOf(Span $span): ?int
+    {
+        try {
+            $json = Json::encode(self::spanToOtlp($span));
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return $json === null ? null : strlen($json);
     }
 
     public function flush(): void
@@ -63,7 +83,7 @@ final class OtlpHttpTransport implements TransportInterface
         foreach ($groupedByService as $service => $serviceSpans) {
             $otlpSpans = [];
             foreach ($serviceSpans as $span) {
-                $otlpSpans[] = $this->spanToOtlp($span);
+                $otlpSpans[] = self::spanToOtlp($span);
             }
 
             $resourceSpans[] = [
@@ -85,7 +105,7 @@ final class OtlpHttpTransport implements TransportInterface
         return ['resourceSpans' => $resourceSpans];
     }
 
-    private function spanToOtlp(Span $span): array
+    private static function spanToOtlp(Span $span): array
     {
         // OTLP requires `*UnixNano` fields to be stringified uint64 values.
         // Casting `(string)($float * 1e9)` would emit scientific notation
@@ -94,11 +114,11 @@ final class OtlpHttpTransport implements TransportInterface
             'traceId' => $span->getTraceId(),
             'spanId' => $span->getSpanId(),
             'name' => $span->getOperation(),
-            'kind' => $this->mapSpanKind($span->getKind()->value),
+            'kind' => self::mapSpanKind($span->getKind()->value),
             'startTimeUnixNano' => $span->getStartTimeUnixNano(),
             'endTimeUnixNano' => $span->getEndTimeUnixNano() ?? $span->getStartTimeUnixNano(),
             'status' => [
-                'code' => $this->mapStatusCode($span->getStatus()->value),
+                'code' => self::mapStatusCode($span->getStatus()->value),
             ],
         ];
 
@@ -116,7 +136,7 @@ final class OtlpHttpTransport implements TransportInterface
 
         $attributes = $span->getAttributes();
         if (!empty($attributes)) {
-            $otlp['attributes'] = $this->toOtlpAttributes($attributes);
+            $otlp['attributes'] = self::toOtlpAttributes($attributes);
         }
 
         $events = [];
@@ -125,7 +145,7 @@ final class OtlpHttpTransport implements TransportInterface
                 'timeUnixNano' => (string) $event['timeUnixNano'],
                 'name' => $event['name'],
             ];
-            $eventAttributes = $this->toOtlpAttributes($event['attributes'] ?? []);
+            $eventAttributes = self::toOtlpAttributes($event['attributes'] ?? []);
             if ($eventAttributes !== []) {
                 $otlpEvent['attributes'] = $eventAttributes;
             }
@@ -138,7 +158,7 @@ final class OtlpHttpTransport implements TransportInterface
         $links = [];
         foreach ($span->getLinks() as $link) {
             $otlpLink = ['traceId' => $link['traceId'], 'spanId' => $link['spanId']];
-            $linkAttributes = $this->toOtlpAttributes($link['attributes'] ?? []);
+            $linkAttributes = self::toOtlpAttributes($link['attributes'] ?? []);
             if ($linkAttributes !== []) {
                 $otlpLink['attributes'] = $linkAttributes;
             }
@@ -161,6 +181,10 @@ final class OtlpHttpTransport implements TransportInterface
             $attrs[] = ['key' => 'deployment.environment', 'value' => ['stringValue' => $env]];
         }
 
+        if (($hostname = $this->options->getHostname()) !== null) {
+            $attrs[] = ['key' => 'host.name', 'value' => ['stringValue' => $hostname]];
+        }
+
         if ($release = $this->options->getRelease()) {
             $attrs[] = ['key' => 'service.version', 'value' => ['stringValue' => $release]];
         }
@@ -172,11 +196,11 @@ final class OtlpHttpTransport implements TransportInterface
      * @param array<array-key, mixed> $attributes
      * @return list<array{key: string, value: array<string, mixed>}>
      */
-    private function toOtlpAttributes(array $attributes): array
+    private static function toOtlpAttributes(array $attributes): array
     {
         $result = [];
         foreach ($attributes as $key => $value) {
-            $converted = $this->toOtlpValue($value);
+            $converted = self::toOtlpValue($value);
             if ($converted === null) {
                 continue;
             }
@@ -189,13 +213,17 @@ final class OtlpHttpTransport implements TransportInterface
     }
 
     /** @return array<string, mixed>|null null when the value cannot be represented and is dropped */
-    private function toOtlpValue(mixed $value): ?array
+    private static function toOtlpValue(mixed $value, int $depth = 0): ?array
     {
+        // a list that holds itself has no end
+        if ($depth > 16) {
+            return ['stringValue' => '[circular]'];
+        }
         if ($value === null) {
             return null;
         }
         if (is_string($value)) {
-            return ['stringValue' => $value];
+            return ['stringValue' => Json::text($value)];
         }
         if (is_bool($value)) {
             return ['boolValue' => $value];
@@ -210,34 +238,55 @@ final class OtlpHttpTransport implements TransportInterface
             }
             return ['stringValue' => is_nan($value) ? 'NaN' : ($value > 0 ? 'Infinity' : '-Infinity')];
         }
+        if ($value instanceof \DateTimeInterface) {
+            return ['stringValue' => $value->format('Y-m-d\TH:i:s.uP')];
+        }
+        if ($value instanceof \Closure) {
+            return ['stringValue' => Json::function($value)];
+        }
         if ($value instanceof \BackedEnum) {
-            return $this->toOtlpValue($value->value);
+            return self::toOtlpValue($value->value, $depth + 1);
         }
         if ($value instanceof \Stringable) {
-            return ['stringValue' => (string) $value];
+            try {
+                return ['stringValue' => (string) $value];
+                // jsonSerialize() and __toString() are the application's and may throw
+                // @phpstan-ignore-next-line
+            } catch (\Throwable) {
+                return ['stringValue' => '[unreadable]'];
+            }
         }
         if (is_array($value)) {
             if (array_is_list($value)) {
                 $values = [];
                 foreach ($value as $item) {
-                    $converted = $this->toOtlpValue($item);
+                    $converted = self::toOtlpValue($item, $depth + 1);
                     if ($converted !== null) {
                         $values[] = $converted;
                     }
                 }
                 return ['arrayValue' => ['values' => $values]];
             }
-            $json = json_encode($value, JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
-            return ['stringValue' => $json === false ? '' : $json];
+            return ['stringValue' => self::json($value) ?? ''];
         }
         if (is_object($value)) {
-            $json = json_encode($value, JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
-            return ['stringValue' => $json === false ? get_class($value) : $json];
+            return ['stringValue' => self::json($value) ?? get_class($value)];
         }
 
         return null;
     }
-    private function mapSpanKind(string $kind): int
+    private static function json(mixed $value): ?string
+    {
+        try {
+            $json = json_encode(Json::clean($value), JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
+        } catch (\Throwable) {
+            return '[unreadable]';
+        }
+
+        return $json === false ? null : $json;
+    }
+
+    private static function mapSpanKind(string $kind): int
     {
         return match ($kind) {
             'INTERNAL' => 1,
@@ -249,7 +298,7 @@ final class OtlpHttpTransport implements TransportInterface
         };
     }
 
-    private function mapStatusCode(string $status): int
+    private static function mapStatusCode(string $status): int
     {
         return match ($status) {
             'OK' => 1,

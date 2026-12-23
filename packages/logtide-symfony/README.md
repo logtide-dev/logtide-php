@@ -70,8 +70,11 @@ logtide:
     release: ~                   # Release / version identifier
     batch_size: 100              # Logs to batch before sending
     flush_interval: 5000         # ms; checked when data is added and between Messenger messages, no background timer
-    max_buffer_size: 10000       # Max logs in buffer
-    max_retries: 3               # Max retry attempts
+    max_buffer_size: 20000       # Max logs in buffer
+    max_retries: 30              # Max retry attempts
+    max_buffer_bytes: 16777216   # Max bytes in buffer
+    max_batch_bytes: 5242880     # Max bytes in one request
+    flush_timeout: 10000         # Milliseconds flush() may try on the command line
     traces_sample_rate: 1.0      # Sample rate for traces (0.0 to 1.0)
     debug: false                 # Enable debug logging
     send_default_pii: false      # Send personally identifiable information

@@ -132,22 +132,22 @@ parameters:
 
 		-
 			message: "#^Access to property \\$job on an unknown class Illuminate\\\\Queue\\\\Events\\\\JobExceptionOccurred\\.$#"
-			count: 1
+			count: 2
 			path: packages/logtide-laravel/src/Integration/QueueIntegration.php
 
 		-
 			message: "#^Access to property \\$job on an unknown class Illuminate\\\\Queue\\\\Events\\\\JobFailed\\.$#"
-			count: 3
+			count: 4
 			path: packages/logtide-laravel/src/Integration/QueueIntegration.php
 
 		-
 			message: "#^Access to property \\$job on an unknown class Illuminate\\\\Queue\\\\Events\\\\JobProcessed\\.$#"
-			count: 3
+			count: 4
 			path: packages/logtide-laravel/src/Integration/QueueIntegration.php
 
 		-
 			message: "#^Access to property \\$job on an unknown class Illuminate\\\\Queue\\\\Events\\\\JobProcessing\\.$#"
-			count: 3
+			count: 4
 			path: packages/logtide-laravel/src/Integration/QueueIntegration.php
 
 		-
